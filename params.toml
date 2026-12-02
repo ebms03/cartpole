@@ -1,0 +1,58 @@
+[physical]
+l0_m = 0.105
+l1_m = 0.075
+g_m_s2 = 9.81
+mu = 0.95
+
+[design.lqr]
+q_diag = [500.0, 50.0, 50.0, 1.0]
+r = 0.05
+
+[calibration]
+up_angle_ticks = 1451
+
+[control]
+lqr_gain = [100.0000000000, 64.5806392740, 165.3308224315, 23.3123207373]
+control_period_us = 500
+theta_dot_filter_tau_s = 0.015
+fall_angle_deg = 30.0
+
+[hardware]
+microsteps = 16
+full_steps_per_revolution = 200
+rsense_ohm = 0.11
+irun_ma = 1200
+pulley_teeth = 16
+belt_pitch_m = 0.002
+encoder_ticks_per_revolution = 4096
+i2c_frequency_khz = 400
+tmc_uart_address = 3
+tmc_uart_baud = 115_200
+log_angle_sample_period_us = 1_000
+
+[motion]
+max_accel_step_s2 = 1_000_000
+step_gen_tick_hz = 10_000_000
+high_ticks = 10
+block_us = 500
+max_steps_per_block = 512
+min_velocity_steps_s = 400
+max_velocity_steps_s = 375_000
+position_deadband_steps = 1
+rmt_memsize = 4
+dir_setup_delay_us = 2
+
+[sim]
+dt_s = 0.005
+t_end_s = 15.0
+x0_m = 0.0
+theta0_rad = 0.05
+rail_half_length_m = 0.07
+soft_rail_half_length_m = 0.05
+max_accel_m_s2 = 10.0
+
+[sim.gains]
+k_e = 10.0  # energy
+k_x = 2.0   # position, centering
+alpha = 2.0 # cfb decay
+w = 7.0     # cfb radius
