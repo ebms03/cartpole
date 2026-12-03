@@ -176,7 +176,7 @@ async fn main(spawner: Spawner) -> ! {
         let theta_with_zero_down = wrap_angle_signed_radians(theta - PI);
         pendulum_hanging_still_tracker.update(theta_with_zero_down, dt);
 
-        let driver_enabled = en_sense.enabled();
+        let driver_enabled = true; //en_sense.enabled(); not yet wired
         if !driver_enabled {
             control_mode = ControlMode::Off;
         }
@@ -219,6 +219,7 @@ async fn main(spawner: Spawner) -> ! {
             driver_forced_stop();
         }
         u_old = u;
+
         log_datasample!(
             t_us,
             x,
@@ -245,7 +246,7 @@ fn swingup(x: f32, x_dot: f32, theta: f32, theta_dot: f32) -> f32 {
     let e = 0.5 * M_EFF * L_EFF_M * L_EFF_M * theta_dot * theta_dot
         + M_EFF * G_M_S2 * L_EFF_M * (1.0 - cos_theta);
     let e_target = 2.0 * M_EFF * G_M_S2 * L_EFF_M * TARGET_ENERGY_SCALE;
-    let u_cmd = K_E * (e - e_target) * theta_dot * cos_theta - K_X * x - K_X_DOT * x_dot;
+    let u_cmd = -K_E * (e_target - e) * theta_dot * cos_theta - K_X * x - K_X_DOT * x_dot;
     cbf(u_cmd, x, x_dot)
 }
 

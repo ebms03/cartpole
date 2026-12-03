@@ -24,6 +24,8 @@ mu = PHYS.mu
 rail_halflength = HARDWARE["rail_half_length_m"]
 x_soft_limit = GAINS["x_limit"]
 umax = CONTROL["max_accel_m_s2"]
+x_handoff = CONTROL["handover_x_m"]
+theta_handoff = CONTROL["handover_angle_deg"]
 dt = SIM["dt_s"]
 t_end = SIM["t_end_s"]
 x0 = SIM["x0_m"]
@@ -131,13 +133,18 @@ def plot(H):
     ax[0].axhline(-rail_halflength, ls="--", c="r")
     ax[0].axhline(x_soft_limit, ls="--", c="y")
     ax[0].axhline(-x_soft_limit, ls="--", c="y")
+    ax[0].axhline(x_handoff, ls="--", c="g")
+    ax[0].axhline(-x_handoff, ls="--", c="g")
     ax[0].set_ylabel("x [m]")
     w = np.where(np.abs(x) >= rail_halflength - 1e-12)[0]
     if len(w):
         ax[0].plot(t[w], x[w], "rx", ms=4)          # wall kisses
     ax[1].plot(t, th)
+    ax[1].plot(t, (th + np.pi) % (2*np.pi) - np.pi, alpha=0.3)
     ax[1].axhline(np.pi, ls="--", c="g")
     ax[1].axhline(-np.pi, ls="--", c="g")
+    ax[1].axhline(np.pi - np.deg2rad(theta_handoff), ls="--", c="b")
+    ax[1].axhline(-np.pi + np.deg2rad(theta_handoff), ls="--", c="b")
     ax[1].axhline(0, ls=":", c="k")
     ax[1].set_ylabel(r"$\theta$ [rad]")
     ax[2].plot(t, E)

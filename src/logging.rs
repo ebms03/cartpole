@@ -10,6 +10,7 @@ const LOG_QUEUE_DEPTH: usize = 128;
 const WRITER_STATUS_INTERVAL: u32 = 1_000;
 const HEADER_INTERVAL: u32 = 1_000;
 const LINE_BUFFER_SIZE: usize = 192;
+const BATCH_BUFFER_SIZE: usize = 2_048;
 
 pub const LOG_VERSION: u32 = 3;
 pub const ANGLE_COLUMNS: &str = "t_us,raw_angle";
@@ -228,9 +229,55 @@ impl core::fmt::Write for LineBuffer {
     }
 }
 
+struct BatchBuffer {
+    buf: [u8; BATCH_BUFFER_SIZE],
+    len: usize,
+}
+
+impl BatchBuffer {
+    fn new() -> Self {
+        Self {
+            buf: [0; BATCH_BUFFER_SIZE],
+            len: 0,
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        if self.len + bytes.len() > self.buf.len() {
+            self.flush();
+        }
+        let end = self.len + bytes.len();
+        self.buf[self.len..end].copy_from_slice(bytes);
+        self.len = end;
+    }
+
+    fn flush(&mut self) {
+        if self.len > 0 {
+            Printer::write_bytes(&self.buf[..self.len]);
+            self.len = 0;
+        }
+    }
+}
+
 fn write_event_values(line: &mut LineBuffer, values: &[Value]) {
     for &value in values {
         let _ = write!(line, "{value}");
+    }
+}
+
+fn format_record(line: &mut LineBuffer, record: &LogRecord) {
+    let values = &record.values[..record.count as usize];
+    match record.kind {
+        Kind::Datasample => {
+            let _ = write!(line, "{}", record.t_us);
+            for value in values {
+                let _ = write!(line, ",{value}");
+            }
+        }
+        Kind::Event(level) => {
+            let _ = write!(line, "# [{}|{}] ", level.as_str(), record.t_us);
+            write_event_values(line, values);
+        }
     }
 }
 
@@ -246,44 +293,47 @@ pub async fn log_writer_task(columns: &'static str, params: &'static str) {
     let mut records_since_status = 0u32;
     let mut records_since_header = 0u32;
     let mut last_dropped = 0u32;
+    let mut batch = BatchBuffer::new();
 
     write_header(columns, params);
 
     loop {
-        let record = receiver.receive().await;
-        let mut line = LineBuffer::new();
-        let values = &record.values[..record.count as usize];
+        let mut record = receiver.receive().await;
 
-        match record.kind {
-            Kind::Datasample => {
-                let _ = write!(line, "{}", record.t_us);
-                for value in values {
-                    let _ = write!(line, ",{value}");
+        // Drain everything that is already queued so the USB output is
+        // written in large batches instead of one line at a time. Each
+        // Printer::write_bytes call flushes the USB FIFO, so per-line writes
+        // leave the link mostly idle between packets.
+        loop {
+            let mut line = LineBuffer::new();
+            format_record(&mut line, &record);
+            batch.push(line.finish());
+
+            records_since_status += 1;
+            if records_since_status >= WRITER_STATUS_INTERVAL {
+                records_since_status = 0;
+                let dropped = dropped_records();
+                if dropped != last_dropped {
+                    batch.flush();
+                    println!("# dropped_records={dropped}");
+                    last_dropped = dropped;
                 }
             }
-            Kind::Event(level) => {
-                let _ = write!(line, "# [{}|{}] ", level.as_str(), record.t_us);
-                write_event_values(&mut line, values);
+
+            records_since_header += 1;
+            if records_since_header >= HEADER_INTERVAL {
+                records_since_header = 0;
+                batch.flush();
+                write_header(columns, params);
+            }
+
+            match receiver.try_receive() {
+                Ok(next) => record = next,
+                Err(_) => break,
             }
         }
 
-        Printer::write_bytes(line.finish());
-
-        records_since_status += 1;
-        if records_since_status >= WRITER_STATUS_INTERVAL {
-            records_since_status = 0;
-            let dropped = dropped_records();
-            if dropped != last_dropped {
-                println!("# dropped_records={dropped}");
-                last_dropped = dropped;
-            }
-        }
-
-        records_since_header += 1;
-        if records_since_header >= HEADER_INTERVAL {
-            records_since_header = 0;
-            write_header(columns, params);
-        }
+        batch.flush();
     }
 }
 

@@ -24,9 +24,9 @@ max_accel_m_s2 = 10.0
 gain = [100.0000000000, 64.5806392740, 165.3308224315, 23.3123207373]
 
 [control.swingup]
-k_e = 10.0
+k_e = 3.0
 k_x = 2.0
-k_x_dot = 2.8284271247
+k_x_dot = 1.0
 target_energy_scale = 1.05
 
 [control.cbf]

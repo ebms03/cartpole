@@ -7,6 +7,32 @@ import pandas as pd
 import cartpole_params
 
 
+def zero_phase_theta_dot(t, theta_raw, window_s=0.05, polyorder=2):
+    """Zero-phase local polynomial derivative of the measured angle.
+
+    The fit window is symmetric in time, so the estimate has no phase lag.
+    Fitting at the real timestamps keeps dropped samples from being treated
+    as if they were evenly spaced.
+    """
+    theta = np.unwrap(theta_raw)
+    t = np.asarray(t, dtype=float)
+    half_window = 0.5 * window_s
+    min_points = polyorder + 1
+    theta_dot = np.empty_like(theta)
+    for i, t_i in enumerate(t):
+        start = max(t[0], min(t_i - half_window, t[-1] - window_s))
+        stop = min(t[-1], start + window_s)
+        lo = np.searchsorted(t, start, side="left")
+        hi = np.searchsorted(t, stop, side="right")
+        if hi - lo < min_points:
+            lo = max(0, i - min_points // 2)
+            hi = min(len(t), lo + min_points)
+            lo = max(0, hi - min_points)
+        x = t[lo:hi] - t_i
+        theta_dot[i] = np.polyfit(x, theta[lo:hi], polyorder)[-2]
+    return theta_dot
+
+
 def read_metadata(path):
     metadata = {}
     with open(path, encoding="utf-8", errors="replace") as handle:
@@ -87,6 +113,7 @@ def plot_balance(df, t):
     log_gap_ms = log_gap_ms[valid]
     t_us = t_us[valid]
     t0_us = t_us[0]
+    theta_dot_zero_phase = zero_phase_theta_dot(t, theta_raw)
 
     fig, axes = plt.subplots(6, 1, sharex=True, figsize=(12, 13))
 
@@ -112,8 +139,15 @@ def plot_balance(df, t):
     ax = axes[1]
     ax.plot(
         t,
+        theta_dot_zero_phase,
+        label="theta_dot [rad/s] (zero-phase SG of theta raw)",
+        color="C5",
+        linewidth=1.2,
+    )
+    ax.plot(
+        t,
         theta_dot,
-        label="theta_dot [rad/s] (CSV)",
+        label="theta_dot [rad/s] (CSV estimate)",
         color="C1",
     )
     ax.axhline(0, color="C1", linewidth=0.8, linestyle="--", alpha=0.6)
@@ -161,7 +195,9 @@ def plot_balance(df, t):
         f"t0={t0_us * 1e-6:.6f} s (CSV t_us/1e6) | "
         f"samples={len(t)} duration={t[-1] - t[0]:.2f} s | "
         f"theta peak={np.rad2deg(np.max(np.abs(theta))):.2f} deg, "
-        f"rms={np.rad2deg(np.sqrt(np.mean(theta**2))):.2f} deg",
+        f"rms={np.rad2deg(np.sqrt(np.mean(theta**2))):.2f} deg | "
+        f"theta_dot rms err vs zero-phase="
+        f"{np.sqrt(np.mean((theta_dot - theta_dot_zero_phase)**2)):.3f} rad/s",
         f"min={np.min(x_dot_cm_s):.2f} cm/s | "
         f"max |u|={np.max(np.abs(u)):.2f} m/s^2 | "
         f"control dt median={np.nanmedian(dt_ms):.3f} ms, "
