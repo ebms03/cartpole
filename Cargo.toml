@@ -18,9 +18,10 @@ esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32s3", "log-04"] }
 log = "0.4.27"
 
 embassy-executor = { version = "0.10.0", features = ["log"] }
+embassy-futures = "0.1.2"
 embassy-sync = "0.8.0"
 embassy-time = { version = "0.5.0", features = ["log"] }
-esp-println = { version = "0.18.0", features = ["esp32s3", "log-04"] }
+esp-println = { version = "0.18.0", features = ["esp32s3"] }
 
 critical-section = "1.2.0"
 static_cell = "2.1.1"

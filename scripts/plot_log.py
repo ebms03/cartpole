@@ -37,6 +37,8 @@ def read_log_metadata(path):
         for line in f:
             if not line.startswith("#"):
                 continue
+            if line.startswith("# [") or line.startswith("# panic:"):
+                continue
             for token in line[1:].split():
                 key, sep, value = token.partition("=")
                 if sep:
@@ -44,19 +46,61 @@ def read_log_metadata(path):
     return metadata
 
 
+def read_events(path):
+    events = []
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        for raw_line in f:
+            line = raw_line.rstrip("\r\n")
+            if not line.startswith("# ["):
+                continue
+            rest = line[len("# ["):]
+            level, sep, rest = rest.partition("|")
+            if not sep:
+                continue
+            t_us_text, sep, rest = rest.partition("] ")
+            if not sep:
+                continue
+            target, sep, message = rest.partition(": ")
+            if not sep:
+                continue
+            try:
+                t_us = int(t_us_text)
+            except ValueError:
+                continue
+            events.append((t_us, level, target, message))
+    return events
+
+
 def format_drop_summary(metadata):
     since_capture = metadata.get("dropped_since_capture")
     since_boot = metadata.get("dropped_since_boot", metadata.get("dropped_records"))
     if since_capture is not None and since_boot is not None:
-        return (
+        sample_summary = (
             f"dropped records since capture={since_capture}, "
             f"since boot={since_boot}"
         )
-    if since_capture is not None:
-        return f"dropped records since capture={since_capture}"
-    if since_boot is not None:
-        return f"dropped records since boot={since_boot}"
-    return "dropped records not reported"
+    elif since_capture is not None:
+        sample_summary = f"dropped records since capture={since_capture}"
+    elif since_boot is not None:
+        sample_summary = f"dropped records since boot={since_boot}"
+    else:
+        sample_summary = "dropped records not reported"
+
+    event_capture = metadata.get("events_dropped_since_capture")
+    event_boot = metadata.get("events_dropped_since_boot")
+    if event_capture is not None and event_boot is not None:
+        event_summary = (
+            f"event drops since capture={event_capture}, "
+            f"since boot={event_boot}"
+        )
+    elif event_capture is not None:
+        event_summary = f"event drops since capture={event_capture}"
+    elif event_boot is not None:
+        event_summary = f"event drops since boot={event_boot}"
+    else:
+        event_summary = "event drops not reported"
+
+    return f"{sample_summary} | {event_summary}"
 
 
 def load_log(path):
@@ -70,10 +114,10 @@ def load_log(path):
     if len(t_us) < 3:
         raise SystemExit("not enough samples in log")
     t = (t_us - t_us[0]) * 1e-6
-    return df, t, read_log_metadata(path)
+    return df, t, read_log_metadata(path), read_events(path)
 
 
-def plot_balance(df, t, metadata):
+def plot_balance(df, t, metadata, events):
     t_us = df["t_us"].to_numpy(dtype=float)
     theta_raw = df["theta_raw_rad"].to_numpy(dtype=float)
     theta = df["theta_rad"].to_numpy(dtype=float)
@@ -187,6 +231,47 @@ def plot_balance(df, t, metadata):
     ax.grid(True, alpha=0.3)
     ax.legend(loc="upper right")
 
+    marker_labeled = False
+    for event_t_us, _level, target, message in events:
+        if target != "cartpole::control":
+            continue
+        event_t = (event_t_us - t0_us) * 1e-6
+        if event_t < 0.0 or event_t > t[-1]:
+            continue
+
+        label = message.split(" (", 1)[0]
+        if label.startswith("mode "):
+            label = label[len("mode "):]
+        label = label.replace(" -> ", "->")
+
+        legend_label = "mode change" if not marker_labeled else None
+        for ax in (axes[0], axes[2]):
+            ax.axvline(
+                event_t,
+                color="0.35",
+                linestyle="--",
+                linewidth=1.0,
+                alpha=0.6,
+                label=legend_label,
+            )
+            legend_label = None
+        marker_labeled = True
+
+        axes[0].annotate(
+            label,
+            xy=(event_t, 0.98),
+            xycoords=("data", "axes fraction"),
+            rotation=90,
+            va="top",
+            ha="right",
+            fontsize=7,
+            color="0.35",
+            alpha=0.8,
+        )
+
+    if marker_labeled:
+        axes[0].legend(loc="upper right")
+
     drop_summary = format_drop_summary(metadata)
     summary = [
         f"t0={t0_us * 1e-6:.6f} s (CSV t_us/1e6) | "
@@ -220,10 +305,10 @@ def main():
     )
     args = parser.parse_args()
 
-    df, t, metadata = load_log(args.logfile)
+    df, t, metadata, events = load_log(args.logfile)
 
     if "theta_rad" in df.columns:
-        fig = plot_balance(df, t, metadata)
+        fig = plot_balance(df, t, metadata, events)
     else:
         columns = ", ".join(str(column) for column in df.columns)
         raise SystemExit(f"unrecognized columns: {columns}")

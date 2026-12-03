@@ -18,9 +18,9 @@ use cartpole::{
         motion, physical,
     },
     encoder::{Encoder, wrap_angle_signed_radians},
+    event_log,
     filter::ThetaFilter,
-    log_datasample,
-    logging::{self, BALANCE_COLUMNS},
+    logging::{self, Sample},
     step_generation::{
         driver_forced_stop, motion_state, set_target_acceleration, step_generation_rmt, step_task,
     },
@@ -40,14 +40,14 @@ use esp_hal::{
     usb::usb_serial_jtag::UsbSerialJtag,
 };
 use esp_rtos::embassy::Executor;
-use log::{error, info};
+use log::info;
 use micromath::F32Ext;
 use static_cell::{ConstStaticCell, StaticCell};
 use tmc2209_uart::Tmc2209;
 
 #[panic_handler]
 fn panic(panic_info: &core::panic::PanicInfo) -> ! {
-    error!("{}", panic_info);
+    esp_println::println!("# panic: {}", panic_info);
     loop {}
 }
 
@@ -62,8 +62,6 @@ static LOG_STACK: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new
 )]
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
-    esp_println::logger::init_logger_from_env();
-
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
 
     let peripherals = esp_hal::init(config);
@@ -94,6 +92,7 @@ async fn main(spawner: Spawner) -> ! {
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
+    event_log::init_logger();
     info!("Embassy initialized!");
 
     let tmc_uart = Uart::new(
@@ -139,7 +138,7 @@ async fn main(spawner: Spawner) -> ! {
                 .split();
             let executor = LOG_EXECUTOR.init(Executor::new());
             executor.run(|spawner| {
-                spawner.spawn(logging::log_writer_task(BALANCE_COLUMNS, LOG_PARAMS, tx).unwrap());
+                spawner.spawn(logging::log_writer_task(LOG_PARAMS, tx).unwrap());
             });
         },
     );
@@ -180,7 +179,8 @@ async fn main(spawner: Spawner) -> ! {
         let theta_with_zero_down = wrap_angle_signed_radians(theta - PI);
         pendulum_hanging_still_tracker.update(theta_with_zero_down, dt);
 
-        let driver_enabled = false; //en_sense.enabled(); not yet wired
+        let driver_enabled = true; //en_sense.enabled(); not yet wired
+        let previous_mode = control_mode;
         if !driver_enabled {
             control_mode = ControlMode::Off;
         }
@@ -210,12 +210,17 @@ async fn main(spawner: Spawner) -> ! {
             }
         }
 
+        if control_mode != previous_mode {
+            log_mode_change(previous_mode, control_mode, theta, x, driver_enabled);
+        }
+
         let u = match control_mode {
             ControlMode::Balance => balance(x, x_dot, theta, theta_dot),
             ControlMode::Swingup => swingup(x, x_dot, theta_with_zero_down, theta_dot),
             ControlMode::Kick => 0.0, //temp
             ControlMode::Off => 0.0,
         };
+        
         let accel_steps_s2 = (u * hardware::STEPS_PER_METER) as i32;
         if driver_enabled {
             set_target_acceleration(accel_steps_s2);
@@ -224,18 +229,36 @@ async fn main(spawner: Spawner) -> ! {
         }
         u_old = u;
 
-        log_datasample!(
+        logging::try_log_sample(Sample {
             t_us,
-            x,
-            x_dot,
-            theta_raw,
-            theta,
-            theta_dot,
-            u,
+            x_m: x,
+            x_dot_m_s: x_dot,
+            theta_raw_rad: theta_raw,
+            theta_rad: theta,
+            theta_dot_rad_s: theta_dot,
+            u_m_s2: u,
             accel_steps_s2,
-            dt_us
-        );
+            dt_us,
+        });
     }
+}
+
+fn log_mode_change(
+    previous: ControlMode,
+    current: ControlMode,
+    theta: f32,
+    x: f32,
+    driver_enabled: bool,
+) {
+    info!(
+        target: "cartpole::control",
+        "mode {:?} -> {:?} (theta={:.3} rad, x={:.4} m, driver_enabled={})",
+        previous,
+        current,
+        theta,
+        x,
+        driver_enabled
+    );
 }
 
 fn balance(x: f32, x_dot: f32, theta: f32, theta_dot: f32) -> f32 {
@@ -326,7 +349,7 @@ impl PendulumHangingStillTracker {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ControlMode {
     Balance,
     Swingup,

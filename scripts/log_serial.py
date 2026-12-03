@@ -62,6 +62,8 @@ def main():
     params_written = False
     drop_baseline = None
     last_dropped_since_boot = None
+    event_drop_baseline = None
+    last_events_dropped_since_boot = None
     data_started_at = None
 
     print(f"Logging {args.port} at {args.baud} baud to {output}")
@@ -142,6 +144,26 @@ def main():
                                 f"# dropped_since_capture={dropped - drop_baseline}\n".encode()
                             )
                             last_dropped_since_boot = dropped
+                        continue
+
+                    if line.startswith(b"# events_dropped_since_boot="):
+                        try:
+                            dropped = int(line.split(b"=", 1)[1])
+                        except ValueError:
+                            continue
+                        if event_drop_baseline is None:
+                            event_drop_baseline = dropped
+                        if dropped != last_events_dropped_since_boot:
+                            out.write(
+                                f"# events_dropped_since_boot={dropped}\n".encode()
+                            )
+                            out.write(
+                                (
+                                    f"# events_dropped_since_capture="
+                                    f"{dropped - event_drop_baseline}\n"
+                                ).encode()
+                            )
+                            last_events_dropped_since_boot = dropped
                         continue
 
                     if line.startswith(b"#"):

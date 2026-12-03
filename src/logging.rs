@@ -1,14 +1,16 @@
 use core::fmt::Write;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_time::Instant;
 use embedded_io_async::Write as AsyncWrite;
 use esp_hal::Async;
 use esp_hal::usb::usb_serial_jtag::UsbSerialJtagTx;
 
-const LOG_QUEUE_DEPTH: usize = 128;
+use crate::event_log;
+
+const SAMPLE_QUEUE_DEPTH: usize = 128;
 const WRITER_STATUS_INTERVAL: u32 = 1_000;
 const HEADER_INTERVAL: u32 = 1_000;
 const LINE_BUFFER_SIZE: usize = 192;
@@ -17,183 +19,34 @@ const BATCH_BUFFER_SIZE: usize = 2_048;
 type LogUsbTx = UsbSerialJtagTx<'static, Async>;
 
 pub const LOG_VERSION: u32 = 3;
-pub const BALANCE_COLUMNS: &str =
+pub const COLUMNS: &str =
     "t_us,x_m,x_dot_m_s,theta_raw_rad,theta_rad,theta_dot_rad_s,u_m_s2,accel_steps_s2,dt_us";
 
-pub const MAX_SEGMENTS: usize = 8;
-
 #[derive(Clone, Copy)]
-pub enum Level {
-    Info,
-    Warn,
-    Error,
+pub struct Sample {
+    pub t_us: u64,
+    pub x_m: f32,
+    pub x_dot_m_s: f32,
+    pub theta_raw_rad: f32,
+    pub theta_rad: f32,
+    pub theta_dot_rad_s: f32,
+    pub u_m_s2: f32,
+    pub accel_steps_s2: i32,
+    pub dt_us: u32,
 }
 
-impl Level {
-    fn as_str(self) -> &'static str {
-        match self {
-            Level::Info => "info",
-            Level::Warn => "warn",
-            Level::Error => "error",
-        }
+static SAMPLE_CHANNEL: Channel<CriticalSectionRawMutex, Sample, SAMPLE_QUEUE_DEPTH> =
+    Channel::new();
+static SAMPLES_DROPPED_SINCE_BOOT: AtomicU32 = AtomicU32::new(0);
+
+pub fn try_log_sample(sample: Sample) {
+    if SAMPLE_CHANNEL.try_send(sample).is_err() {
+        SAMPLES_DROPPED_SINCE_BOOT.fetch_add(1, Ordering::Relaxed);
     }
 }
 
-#[derive(Clone, Copy)]
-pub enum Value {
-    Text(&'static str),
-    U16(u16),
-    U32(u32),
-    U64(u64),
-    I32(i32),
-    I64(i64),
-    F32(f32),
-    Bool(bool),
-}
-
-impl core::fmt::Display for Value {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Value::Text(v) => f.write_str(v),
-            Value::U16(v) => v.fmt(f),
-            Value::U32(v) => v.fmt(f),
-            Value::U64(v) => v.fmt(f),
-            Value::I32(v) => v.fmt(f),
-            Value::I64(v) => v.fmt(f),
-            Value::F32(v) => write!(f, "{v:.6}"),
-            Value::Bool(v) => v.fmt(f),
-        }
-    }
-}
-
-impl From<&'static str> for Value {
-    fn from(value: &'static str) -> Self {
-        Self::Text(value)
-    }
-}
-
-impl From<u8> for Value {
-    fn from(value: u8) -> Self {
-        Self::U16(value as u16)
-    }
-}
-
-impl From<u16> for Value {
-    fn from(value: u16) -> Self {
-        Self::U16(value)
-    }
-}
-
-impl From<u32> for Value {
-    fn from(value: u32) -> Self {
-        Self::U32(value)
-    }
-}
-
-impl From<usize> for Value {
-    fn from(value: usize) -> Self {
-        Self::U32(value as u32)
-    }
-}
-
-impl From<u64> for Value {
-    fn from(value: u64) -> Self {
-        Self::U64(value)
-    }
-}
-
-impl From<i8> for Value {
-    fn from(value: i8) -> Self {
-        Self::I32(value as i32)
-    }
-}
-
-impl From<i16> for Value {
-    fn from(value: i16) -> Self {
-        Self::I32(value as i32)
-    }
-}
-
-impl From<i32> for Value {
-    fn from(value: i32) -> Self {
-        Self::I32(value)
-    }
-}
-
-impl From<isize> for Value {
-    fn from(value: isize) -> Self {
-        Self::I32(value as i32)
-    }
-}
-
-impl From<i64> for Value {
-    fn from(value: i64) -> Self {
-        Self::I64(value)
-    }
-}
-
-impl From<f32> for Value {
-    fn from(value: f32) -> Self {
-        Self::F32(value)
-    }
-}
-
-impl From<bool> for Value {
-    fn from(value: bool) -> Self {
-        Self::Bool(value)
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Kind {
-    Datasample,
-    Event(Level),
-}
-
-#[derive(Clone, Copy)]
-pub struct LogRecord {
-    t_us: u64,
-    kind: Kind,
-    values: [Value; MAX_SEGMENTS],
-    count: u8,
-}
-
-impl LogRecord {
-    pub fn datasample(t_us: u64, values: &[Value]) -> Self {
-        Self::new(t_us, Kind::Datasample, values)
-    }
-
-    pub fn event(level: Level, values: &[Value]) -> Self {
-        Self::new(Instant::now().as_micros(), Kind::Event(level), values)
-    }
-
-    fn new(t_us: u64, kind: Kind, values: &[Value]) -> Self {
-        assert!(values.len() <= MAX_SEGMENTS);
-        let mut stored = [Value::Bool(false); MAX_SEGMENTS];
-        stored[..values.len()].copy_from_slice(values);
-        Self {
-            t_us,
-            kind,
-            values: stored,
-            count: values.len() as u8,
-        }
-    }
-}
-
-static LOG_CHANNEL: Channel<CriticalSectionRawMutex, LogRecord, LOG_QUEUE_DEPTH> = Channel::new();
-static DROPPED_SINCE_BOOT: AtomicU32 = AtomicU32::new(0);
-
-pub fn try_log(record: LogRecord) -> bool {
-    if LOG_CHANNEL.try_send(record).is_err() {
-        DROPPED_SINCE_BOOT.fetch_add(1, Ordering::Relaxed);
-        false
-    } else {
-        true
-    }
-}
-
-pub fn dropped_since_boot() -> u32 {
-    DROPPED_SINCE_BOOT.load(Ordering::Relaxed)
+pub fn samples_dropped_since_boot() -> u32 {
+    SAMPLES_DROPPED_SINCE_BOOT.load(Ordering::Relaxed)
 }
 
 struct LineBuffer {
@@ -262,33 +115,27 @@ impl BatchBuffer {
     }
 }
 
-fn write_event_values(line: &mut LineBuffer, values: &[Value]) {
-    for &value in values {
-        let _ = write!(line, "{value}");
-    }
-}
-
-fn format_record(line: &mut LineBuffer, record: &LogRecord) {
-    let values = &record.values[..record.count as usize];
-    match record.kind {
-        Kind::Datasample => {
-            let _ = write!(line, "{}", record.t_us);
-            for value in values {
-                let _ = write!(line, ",{value}");
-            }
-        }
-        Kind::Event(level) => {
-            let _ = write!(line, "# [{}|{}] ", level.as_str(), record.t_us);
-            write_event_values(line, values);
-        }
-    }
+fn format_sample(line: &mut LineBuffer, sample: &Sample) {
+    let _ = write!(
+        line,
+        "{},{:.6},{:.6},{:.6},{:.6},{:.6},{:.6},{},{}",
+        sample.t_us,
+        sample.x_m,
+        sample.x_dot_m_s,
+        sample.theta_raw_rad,
+        sample.theta_rad,
+        sample.theta_dot_rad_s,
+        sample.u_m_s2,
+        sample.accel_steps_s2,
+        sample.dt_us
+    );
 }
 
 async fn write_bytes(tx: &mut LogUsbTx, bytes: &[u8]) {
     let _ = AsyncWrite::write_all(tx, bytes).await;
 }
 
-async fn write_header(tx: &mut LogUsbTx, columns: &str, params: &str) {
+async fn write_header(tx: &mut LogUsbTx, params: &str) {
     let mut line = LineBuffer::new();
     let _ = write!(line, "# cartpole log v{LOG_VERSION}");
     write_bytes(tx, line.finish()).await;
@@ -298,92 +145,74 @@ async fn write_header(tx: &mut LogUsbTx, columns: &str, params: &str) {
     write_bytes(tx, line.finish()).await;
 
     let mut line = LineBuffer::new();
-    let _ = write!(line, "# columns: {columns}");
+    let _ = write!(line, "# columns: {COLUMNS}");
     write_bytes(tx, line.finish()).await;
 }
 
 #[embassy_executor::task]
-pub async fn log_writer_task(columns: &'static str, params: &'static str, mut tx: LogUsbTx) {
-    let receiver = LOG_CHANNEL.receiver();
+pub async fn log_writer_task(params: &'static str, mut tx: LogUsbTx) {
+    let sample_receiver = SAMPLE_CHANNEL.receiver();
+    let event_receiver = event_log::receiver();
     let mut records_since_status = 0u32;
     let mut records_since_header = 0u32;
     let mut batch = BatchBuffer::new();
 
-    write_header(&mut tx, columns, params).await;
+    write_header(&mut tx, params).await;
 
     loop {
-        let mut record = receiver.receive().await;
+        let mut sample = match select(event_receiver.receive(), sample_receiver.receive()).await {
+            Either::First(event) => {
+                batch.push(event.bytes(), &mut tx).await;
+                None
+            }
+            Either::Second(sample) => Some(sample),
+        };
 
-        // Drain everything that is already queued so the USB output is
-        // written in large batches instead of one line at a time.
         loop {
-            let mut line = LineBuffer::new();
-            format_record(&mut line, &record);
-            batch.push(line.finish(), &mut tx).await;
+            while let Ok(event) = event_receiver.try_receive() {
+                batch.push(event.bytes(), &mut tx).await;
+            }
 
-            records_since_status += 1;
-            if records_since_status >= WRITER_STATUS_INTERVAL {
-                records_since_status = 0;
-                batch.flush(&mut tx).await;
+            if let Some(record) = sample.take() {
                 let mut line = LineBuffer::new();
-                let _ = write!(line, "# dropped_since_boot={}", dropped_since_boot());
-                write_bytes(&mut tx, line.finish()).await;
+                format_sample(&mut line, &record);
+                batch.push(line.finish(), &mut tx).await;
+
+                records_since_status += 1;
+                if records_since_status >= WRITER_STATUS_INTERVAL {
+                    records_since_status = 0;
+                    batch.flush(&mut tx).await;
+                    let mut line = LineBuffer::new();
+                    let _ = write!(
+                        line,
+                        "# dropped_since_boot={}",
+                        samples_dropped_since_boot()
+                    );
+                    write_bytes(&mut tx, line.finish()).await;
+
+                    let mut line = LineBuffer::new();
+                    let _ = write!(
+                        line,
+                        "# events_dropped_since_boot={}",
+                        event_log::events_dropped_since_boot()
+                    );
+                    write_bytes(&mut tx, line.finish()).await;
+                }
+
+                records_since_header += 1;
+                if records_since_header >= HEADER_INTERVAL {
+                    records_since_header = 0;
+                    batch.flush(&mut tx).await;
+                    write_header(&mut tx, params).await;
+                }
             }
 
-            records_since_header += 1;
-            if records_since_header >= HEADER_INTERVAL {
-                records_since_header = 0;
-                batch.flush(&mut tx).await;
-                write_header(&mut tx, columns, params).await;
-            }
-
-            match receiver.try_receive() {
-                Ok(next) => record = next,
+            match sample_receiver.try_receive() {
+                Ok(next) => sample = Some(next),
                 Err(_) => break,
             }
         }
 
         batch.flush(&mut tx).await;
     }
-}
-
-#[macro_export]
-macro_rules! log_datasample {
-    ($t_us:expr $(, $value:expr)* $(,)?) => {
-        $crate::logging::try_log($crate::logging::LogRecord::datasample(
-            $t_us,
-            &[$($crate::logging::Value::from($value)),*],
-        ))
-    };
-}
-
-#[macro_export]
-macro_rules! log_event {
-    ($level:expr $(, $value:expr)* $(,)?) => {
-        $crate::logging::try_log($crate::logging::LogRecord::event(
-            $level,
-            &[$($crate::logging::Value::from($value)),*],
-        ))
-    };
-}
-
-#[macro_export]
-macro_rules! log_info {
-    ($($arg:expr),* $(,)?) => {
-        $crate::log_event!($crate::logging::Level::Info $(, $arg)*)
-    };
-}
-
-#[macro_export]
-macro_rules! log_warn {
-    ($($arg:expr),* $(,)?) => {
-        $crate::log_event!($crate::logging::Level::Warn $(, $arg)*)
-    };
-}
-
-#[macro_export]
-macro_rules! log_error {
-    ($($arg:expr),* $(,)?) => {
-        $crate::log_event!($crate::logging::Level::Error $(, $arg)*)
-    };
 }
