@@ -4,13 +4,17 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::Instant;
-use esp_println::{Printer, println};
+use embedded_io_async::Write as AsyncWrite;
+use esp_hal::Async;
+use esp_hal::usb::usb_serial_jtag::UsbSerialJtagTx;
 
 const LOG_QUEUE_DEPTH: usize = 128;
 const WRITER_STATUS_INTERVAL: u32 = 1_000;
 const HEADER_INTERVAL: u32 = 1_000;
 const LINE_BUFFER_SIZE: usize = 192;
 const BATCH_BUFFER_SIZE: usize = 2_048;
+
+type LogUsbTx = UsbSerialJtagTx<'static, Async>;
 
 pub const LOG_VERSION: u32 = 3;
 pub const BALANCE_COLUMNS: &str =
@@ -177,19 +181,19 @@ impl LogRecord {
 }
 
 static LOG_CHANNEL: Channel<CriticalSectionRawMutex, LogRecord, LOG_QUEUE_DEPTH> = Channel::new();
-static DROPPED_RECORDS: AtomicU32 = AtomicU32::new(0);
+static DROPPED_SINCE_BOOT: AtomicU32 = AtomicU32::new(0);
 
 pub fn try_log(record: LogRecord) -> bool {
     if LOG_CHANNEL.try_send(record).is_err() {
-        DROPPED_RECORDS.fetch_add(1, Ordering::Relaxed);
+        DROPPED_SINCE_BOOT.fetch_add(1, Ordering::Relaxed);
         false
     } else {
         true
     }
 }
 
-pub fn dropped_records() -> u32 {
-    DROPPED_RECORDS.load(Ordering::Relaxed)
+pub fn dropped_since_boot() -> u32 {
+    DROPPED_SINCE_BOOT.load(Ordering::Relaxed)
 }
 
 struct LineBuffer {
@@ -241,18 +245,18 @@ impl BatchBuffer {
         }
     }
 
-    fn push(&mut self, bytes: &[u8]) {
+    async fn push(&mut self, bytes: &[u8], tx: &mut LogUsbTx) {
         if self.len + bytes.len() > self.buf.len() {
-            self.flush();
+            self.flush(tx).await;
         }
         let end = self.len + bytes.len();
         self.buf[self.len..end].copy_from_slice(bytes);
         self.len = end;
     }
 
-    fn flush(&mut self) {
+    async fn flush(&mut self, tx: &mut LogUsbTx) {
         if self.len > 0 {
-            Printer::write_bytes(&self.buf[..self.len]);
+            let _ = AsyncWrite::write_all(tx, &self.buf[..self.len]).await;
             self.len = 0;
         }
     }
@@ -280,50 +284,57 @@ fn format_record(line: &mut LineBuffer, record: &LogRecord) {
     }
 }
 
-fn write_header(columns: &str, params: &str) {
-    println!("# cartpole log v{LOG_VERSION}");
-    println!("# params: {params}");
-    println!("# columns: {columns}");
+async fn write_bytes(tx: &mut LogUsbTx, bytes: &[u8]) {
+    let _ = AsyncWrite::write_all(tx, bytes).await;
+}
+
+async fn write_header(tx: &mut LogUsbTx, columns: &str, params: &str) {
+    let mut line = LineBuffer::new();
+    let _ = write!(line, "# cartpole log v{LOG_VERSION}");
+    write_bytes(tx, line.finish()).await;
+
+    let mut line = LineBuffer::new();
+    let _ = write!(line, "# params: {params}");
+    write_bytes(tx, line.finish()).await;
+
+    let mut line = LineBuffer::new();
+    let _ = write!(line, "# columns: {columns}");
+    write_bytes(tx, line.finish()).await;
 }
 
 #[embassy_executor::task]
-pub async fn log_writer_task(columns: &'static str, params: &'static str) {
+pub async fn log_writer_task(columns: &'static str, params: &'static str, mut tx: LogUsbTx) {
     let receiver = LOG_CHANNEL.receiver();
     let mut records_since_status = 0u32;
     let mut records_since_header = 0u32;
-    let mut last_dropped = 0u32;
     let mut batch = BatchBuffer::new();
 
-    write_header(columns, params);
+    write_header(&mut tx, columns, params).await;
 
     loop {
         let mut record = receiver.receive().await;
 
         // Drain everything that is already queued so the USB output is
-        // written in large batches instead of one line at a time. Each
-        // Printer::write_bytes call flushes the USB FIFO, so per-line writes
-        // leave the link mostly idle between packets.
+        // written in large batches instead of one line at a time.
         loop {
             let mut line = LineBuffer::new();
             format_record(&mut line, &record);
-            batch.push(line.finish());
+            batch.push(line.finish(), &mut tx).await;
 
             records_since_status += 1;
             if records_since_status >= WRITER_STATUS_INTERVAL {
                 records_since_status = 0;
-                let dropped = dropped_records();
-                if dropped != last_dropped {
-                    batch.flush();
-                    println!("# dropped_records={dropped}");
-                    last_dropped = dropped;
-                }
+                batch.flush(&mut tx).await;
+                let mut line = LineBuffer::new();
+                let _ = write!(line, "# dropped_since_boot={}", dropped_since_boot());
+                write_bytes(&mut tx, line.finish()).await;
             }
 
             records_since_header += 1;
             if records_since_header >= HEADER_INTERVAL {
                 records_since_header = 0;
-                batch.flush();
-                write_header(columns, params);
+                batch.flush(&mut tx).await;
+                write_header(&mut tx, columns, params).await;
             }
 
             match receiver.try_receive() {
@@ -332,7 +343,7 @@ pub async fn log_writer_task(columns: &'static str, params: &'static str) {
             }
         }
 
-        batch.flush();
+        batch.flush(&mut tx).await;
     }
 }
 

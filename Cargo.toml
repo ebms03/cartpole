@@ -29,6 +29,7 @@ AS5600-Driver = "0.1.1"
 embedded-hal = "1.0.0"
 micromath = "2.2.0"
 embedded-io = "0.7.1"
+embedded-io-async = "0.7.0"
 
 [build-dependencies]
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }

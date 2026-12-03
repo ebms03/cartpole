@@ -37,6 +37,7 @@ use esp_hal::{
     time::Rate,
     timer::timg::TimerGroup,
     uart::{self, Uart},
+    usb::usb_serial_jtag::UsbSerialJtag,
 };
 use esp_rtos::embassy::Executor;
 use log::{error, info};
@@ -132,10 +133,13 @@ async fn main(spawner: Spawner) -> ! {
         peripherals.CPU_CTRL,
         peripherals.FROM_CPU_INTR1,
         LOG_STACK.take(),
-        || {
+        move || {
+            let (_, tx) = UsbSerialJtag::new(peripherals.USB_DEVICE)
+                .into_async()
+                .split();
             let executor = LOG_EXECUTOR.init(Executor::new());
             executor.run(|spawner| {
-                spawner.spawn(logging::log_writer_task(BALANCE_COLUMNS, LOG_PARAMS).unwrap());
+                spawner.spawn(logging::log_writer_task(BALANCE_COLUMNS, LOG_PARAMS, tx).unwrap());
             });
         },
     );
@@ -176,7 +180,7 @@ async fn main(spawner: Spawner) -> ! {
         let theta_with_zero_down = wrap_angle_signed_radians(theta - PI);
         pendulum_hanging_still_tracker.update(theta_with_zero_down, dt);
 
-        let driver_enabled = true; //en_sense.enabled(); not yet wired
+        let driver_enabled = false; //en_sense.enabled(); not yet wired
         if !driver_enabled {
             control_mode = ControlMode::Off;
         }
