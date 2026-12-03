@@ -6,7 +6,6 @@ import serial
 from pathlib import Path
 
 
-ANGLE_COLUMNS = "t_us,raw_angle"
 BALANCE_COLUMNS = (
     "t_us,x_m,x_dot_m_s,theta_raw_rad,theta_rad,theta_dot_rad_s,u_m_s2,"
     "accel_steps_s2,dt_us"
@@ -27,10 +26,6 @@ def data_column_count(line):
 
 
 def default_columns(ncols):
-    if ncols == 2:
-        return ANGLE_COLUMNS
-    if ncols == 3:
-        return "t_us,raw_angle,filtered_angle"
     if ncols == 9:
         return BALANCE_COLUMNS
     names = ",".join(f"v{i}" for i in range(1, ncols))

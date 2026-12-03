@@ -31,11 +31,6 @@ impl<I2C: embedded_hal::i2c::I2c> Encoder<I2C> {
             )
         })
     }
-
-    /// unfiltered angle in ticks, 0 unspecified, range is \[0, 4095\]
-    pub fn read_uncalibrated_angle_ticks(&mut self) -> Result<u16, AS56Error<I2C::Error>> {
-        self.as5600.read_raw_angle()
-    }
 }
 
 pub const fn wrap_angle_signed_radians(angle: f32) -> f32 {

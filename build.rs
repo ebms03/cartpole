@@ -132,12 +132,6 @@ const PARAMS: &[Param] = &[
     param_def(&["hardware"], "tmc_uart_baud", "TMC_UART_BAUD", Ty::U32),
     param_def(
         &["hardware"],
-        "log_angle_sample_period_us",
-        "LOG_ANGLE_SAMPLE_PERIOD_US",
-        Ty::U64,
-    ),
-    param_def(
-        &["hardware"],
         "rail_half_length_m",
         "RAIL_HALF_LENGTH_M",
         Ty::F32,
@@ -342,10 +336,9 @@ fn write_logging_module(out: &mut String, doc: &DocumentMut) {
     writeln!(out, "pub mod logging {{").unwrap();
     writeln!(
         out,
-        "    pub const PARAMS: &str = \"encoder_ticks_per_revolution={} control_period_us={} sample_period_us={}\";",
+        "    pub const PARAMS: &str = \"encoder_ticks_per_revolution={} control_period_us={}\";",
         u16_param(doc, &["hardware"], "encoder_ticks_per_revolution"),
-        u64_param(doc, &["control"], "control_period_us"),
-        u64_param(doc, &["hardware"], "log_angle_sample_period_us")
+        u64_param(doc, &["control"], "control_period_us")
     )
     .unwrap();
     writeln!(out, "}}").unwrap();

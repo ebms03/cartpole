@@ -9,10 +9,6 @@ version = "0.1.0"
 name = "cartpole"
 path = "./src/bin/main.rs"
 
-[[bin]]
-name = "log_angle"
-path = "./src/bin/log_angle.rs"
-
 [dependencies]
 esp-hal = { version = "~1.2.2", features = ["esp32s3", "log-04", "unstable"] }
 

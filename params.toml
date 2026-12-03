@@ -45,7 +45,6 @@ encoder_ticks_per_revolution = 4096
 i2c_frequency_khz = 400
 tmc_uart_address = 3
 tmc_uart_baud = 115_200
-log_angle_sample_period_us = 1_000
 rail_half_length_m = 0.07
 
 [motion]

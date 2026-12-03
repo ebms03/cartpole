@@ -4,8 +4,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-import cartpole_params
-
 
 def zero_phase_theta_dot(t, theta_raw, window_s=0.05, polyorder=2):
     """Zero-phase local polynomial derivative of the measured angle.
@@ -33,23 +31,7 @@ def zero_phase_theta_dot(t, theta_raw, window_s=0.05, polyorder=2):
     return theta_dot
 
 
-def read_metadata(path):
-    metadata = {}
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            if not line.startswith("#"):
-                break
-            body = line[1:].strip()
-            if body.startswith("params:"):
-                for token in body[len("params:"):].split():
-                    key, separator, value = token.partition("=")
-                    if separator:
-                        metadata[key] = value
-    return metadata
-
-
 def load_log(path):
-    metadata = read_metadata(path)
     df = pd.read_csv(path, comment="#")
     if "t_us" not in df.columns:
         raise SystemExit("log has no t_us column")
@@ -60,20 +42,7 @@ def load_log(path):
     if len(t_us) < 3:
         raise SystemExit("not enough samples in log")
     t = (t_us - t_us[0]) * 1e-6
-    return df, t, metadata
-
-
-def plot_angle(df, t, ticks_per_rev):
-    theta = np.unwrap(
-        df["raw_angle"].to_numpy(dtype=float) * 2 * np.pi / ticks_per_rev,
-        period=2 * np.pi,
-    )
-    fig, ax = plt.subplots(figsize=(10, 4))
-    ax.plot(t, theta)
-    ax.set_xlabel("time [s]")
-    ax.set_ylabel("theta [rad]")
-    ax.grid(True, alpha=0.3)
-    return fig
+    return df, t
 
 
 def plot_balance(df, t):
@@ -214,7 +183,7 @@ def plot_balance(df, t):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Plot a cartpole CSV log (angle-only or balance)."
+        description="Plot a cartpole CSV log."
     )
     parser.add_argument("logfile")
     parser.add_argument(
@@ -223,16 +192,10 @@ def main():
     )
     args = parser.parse_args()
 
-    df, t, metadata = load_log(args.logfile)
+    df, t = load_log(args.logfile)
 
     if "theta_rad" in df.columns:
         fig = plot_balance(df, t)
-    elif "raw_angle" in df.columns:
-        ticks_per_rev = metadata.get("encoder_ticks_per_revolution")
-        if ticks_per_rev is None:
-            ticks_per_rev = cartpole_params.load(
-            )["hardware"]["encoder_ticks_per_revolution"]
-        fig = plot_angle(df, t, float(ticks_per_rev))
     else:
         columns = ", ".join(str(column) for column in df.columns)
         raise SystemExit(f"unrecognized columns: {columns}")

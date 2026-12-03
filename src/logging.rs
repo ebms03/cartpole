@@ -13,7 +13,6 @@ const LINE_BUFFER_SIZE: usize = 192;
 const BATCH_BUFFER_SIZE: usize = 2_048;
 
 pub const LOG_VERSION: u32 = 3;
-pub const ANGLE_COLUMNS: &str = "t_us,raw_angle";
 pub const BALANCE_COLUMNS: &str =
     "t_us,x_m,x_dot_m_s,theta_raw_rad,theta_rad,theta_dot_rad_s,u_m_s2,accel_steps_s2,dt_us";
 
