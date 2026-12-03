@@ -36,15 +36,20 @@ def compute_gain(params):
 def write_gain(path, gain):
     text = path.read_text(encoding="utf-8")
     values = ", ".join(f"{value:.10f}" for value in gain)
-    pattern = re.compile(r"^(lqr_gain\s*=\s*)\[.*?\](.*)$", re.MULTILINE)
+    header = "[control.lqr]"
+    start = text.find(header)
+    if start == -1:
+        raise SystemExit(f"could not find {header} in {path}")
+    start += len(header)
+    pattern = re.compile(r"^(\s*gain\s*=\s*)\[[^\]]*\](.*)$", re.MULTILINE)
 
     def replace(match):
         return f"{match.group(1)}[{values}]{match.group(2)}"
 
-    text, count = pattern.subn(replace, text, count=1)
+    tail, count = pattern.subn(replace, text[start:], count=1)
     if count != 1:
-        raise SystemExit(f"could not find lqr_gain in {path}")
-    path.write_text(text, encoding="utf-8")
+        raise SystemExit(f"could not find gain in {header} in {path}")
+    path.write_text(text[:start] + tail, encoding="utf-8")
 
 
 def main():

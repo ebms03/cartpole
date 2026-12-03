@@ -12,9 +12,9 @@ use esp_hal::{
 use log::error;
 use static_cell::StaticCell;
 
-use crate::config::{
-    BLOCK_US, DIR_SETUP_DELAY_US, HIGH_TICKS, MAX_ACCEL_STEP_S2, MAX_STEPS_PER_BLOCK, MAX_VELOCITY,
-    MIN_VELOCITY, POSITION_DEADBAND_STEPS, STEP_GEN_TICK_HZ,
+use crate::config::motion::{
+    BLOCK_US, DIR_SETUP_DELAY_US, HIGH_TICKS, MAX_ACCEL_STEPS_S2, MAX_STEPS_PER_BLOCK,
+    MAX_VELOCITY, MIN_VELOCITY, POSITION_DEADBAND_STEPS, STEP_GEN_TICK_HZ,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -22,10 +22,21 @@ pub enum MotionCommand {
     Acceleration(i32),
     Velocity(i32),
     Position(i64),
+    StopAndReset,
+}
+
+const fn initial_motion_command() -> MotionCommand {
+    MotionCommand::Acceleration(0)
+}
+const fn initial_motion_state() -> MotionState {
+    MotionState {
+        position_steps: 0,
+        velocity_steps_s: 0,
+    }
 }
 
 static COMMAND: Watch<CriticalSectionRawMutex, MotionCommand, 4> =
-    Watch::new_with(MotionCommand::Acceleration(0));
+    Watch::new_with(initial_motion_command());
 static STEP_BUF: StaticCell<[PulseCode; MAX_STEPS_PER_BLOCK + 1]> = StaticCell::new();
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -35,10 +46,7 @@ pub struct MotionState {
 }
 
 static MOTION_STATE: Watch<CriticalSectionRawMutex, MotionState, 4> =
-    Watch::new_with(MotionState {
-        position_steps: 0,
-        velocity_steps_s: 0,
-    });
+    Watch::new_with(initial_motion_state());
 
 pub fn set_target_acceleration(accel_steps_per_s2: i32) {
     COMMAND
@@ -62,16 +70,20 @@ pub fn motion_state() -> MotionState {
     MOTION_STATE.try_get().unwrap_or_default()
 }
 
+pub fn driver_forced_stop() {
+    COMMAND.sender().send(MotionCommand::StopAndReset);
+}
+
 #[embassy_executor::task]
 pub async fn step_task(mut channel: Channel<'static, Async, Tx>, mut dir: Output<'static>) {
     let buf = STEP_BUF.init([PulseCode::end_marker(); MAX_STEPS_PER_BLOCK + 1]);
-    let mut motion = Motion::new(MAX_ACCEL_STEP_S2);
+    let mut motion = Motion::new(MAX_ACCEL_STEPS_S2);
     let state_sender = MOTION_STATE.sender();
     let mut last_dir_high = false;
     let delay = Delay::new();
 
     loop {
-        let command = COMMAND.try_get().unwrap_or(MotionCommand::Acceleration(0));
+        let command = COMMAND.try_get().unwrap_or(initial_motion_command());
         motion.set_command(command);
         let n = motion.next_block(buf);
 
@@ -162,7 +174,20 @@ impl Motion {
                 let velocity = self.position_velocity_target(position);
                 self.update_velocity_toward(velocity, dt_us);
             }
+            MotionCommand::StopAndReset => {
+                self.stop();
+                self.position = 0;
+            }
         }
+    }
+
+    fn stop(&mut self) {
+        self.velocity = 0;
+        self.vel_accum = 0;
+        self.step_accum = 0;
+        self.last_dt_us = BLOCK_US;
+        self.period_v = 0;
+        self.period_accum = 0;
     }
 
     fn update_velocity_accel(&mut self, accel_cmd: i32, dt_us: u32) {

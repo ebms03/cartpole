@@ -7,15 +7,22 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
+use core::f32::consts::PI;
+
 use cartpole::{
-    GainMatrix, StateVector,
-    config::*,
-    encoder::Encoder,
+    config::{
+        calibration,
+        control::{self, cbf as cbf_config, lqr, swingup as swingup_config},
+        hardware,
+        logging::PARAMS as LOG_PARAMS,
+        motion, physical,
+    },
+    encoder::{Encoder, wrap_angle_signed_radians},
     filter::ThetaFilter,
     log_datasample,
     logging::{self, BALANCE_COLUMNS},
     step_generation::{
-        MotionState, motion_state, set_target_acceleration, step_generation_rmt, step_task,
+        driver_forced_stop, motion_state, set_target_acceleration, step_generation_rmt, step_task,
     },
 };
 use embassy_executor::Spawner;
@@ -23,7 +30,7 @@ use embassy_time::{Duration, Instant, Timer};
 use esp_hal::{
     Async,
     clock::CpuClock,
-    gpio::{Level, Output, OutputConfig, OutputPin},
+    gpio::{self},
     i2c::master::{self as i2c, I2c},
     rmt::{ChannelCreator, TxChannelConfig, TxChannelCreator},
     system::Stack,
@@ -33,6 +40,7 @@ use esp_hal::{
 };
 use esp_rtos::embassy::Executor;
 use log::{error, info};
+use micromath::F32Ext;
 use static_cell::{ConstStaticCell, StaticCell};
 use tmc2209_uart::Tmc2209;
 
@@ -72,6 +80,8 @@ async fn main(spawner: Spawner) -> ! {
         peripherals.GPIO32,
     );
 
+    let en_sense_pin = peripherals.GPIO5;
+
     let step_pin = peripherals.GPIO7;
     let dir_pin = peripherals.GPIO6;
 
@@ -87,18 +97,18 @@ async fn main(spawner: Spawner) -> ! {
 
     let tmc_uart = Uart::new(
         peripherals.UART0,
-        uart::Config::default().with_baudrate(TMC_UART_BAUD),
+        uart::Config::default().with_baudrate(hardware::TMC_UART_BAUD),
     )
     .unwrap()
     .with_tx(tx_pin)
     .with_rx(rx_pin);
-    let mut tmc_driver = Tmc2209::new(tmc_uart, TMC_UART_ADDRESS);
+    let mut tmc_driver = Tmc2209::new(tmc_uart, hardware::TMC_UART_ADDRESS);
     configure_stepper(&mut tmc_driver);
     info!("Stepper driver initialized!");
 
     let encoder_i2c = I2c::new(
         peripherals.I2C0,
-        i2c::Config::default().with_frequency(Rate::from_khz(I2C_FREQUENCY_KHZ)),
+        i2c::Config::default().with_frequency(Rate::from_khz(hardware::I2C_FREQUENCY_KHZ)),
     )
     .unwrap()
     .with_sda(sda_pin)
@@ -106,14 +116,14 @@ async fn main(spawner: Spawner) -> ! {
 
     let mut encoder = Encoder::new(encoder_i2c);
     info!("Encoder initialized!");
-    encoder.calibrate(UP_ANGLE_TICKS);
+    encoder.calibrate(calibration::UP_ANGLE_TICKS);
 
     let rmt = step_generation_rmt(peripherals.RMT);
-    let step_channel = step_channel(rmt.channel0, RMT_MEMSIZE, step_pin);
+    let step_channel = step_channel(rmt.channel0, motion::RMT_MEMSIZE, step_pin);
     spawner.spawn(
         step_task(
             step_channel,
-            Output::new(dir_pin, Level::Low, OutputConfig::default()),
+            gpio::Output::new(dir_pin, gpio::Level::Low, gpio::OutputConfig::default()),
         )
         .unwrap(),
     );
@@ -130,13 +140,18 @@ async fn main(spawner: Spawner) -> ! {
         },
     );
 
-    let period = Duration::from_micros(CONTROL_PERIOD_US);
+    let en_sense = EnSense::new(en_sense_pin);
+
+    let period = Duration::from_micros(control::CONTROL_PERIOD_US);
     let mut next = Instant::now() + period;
     let mut last_sample_time = Instant::now();
 
     let mut theta_filter = ThetaFilter::new(encoder.read_calibrated_angle_radians().unwrap(), 0.0);
 
-    let mut old_u = 0.0;
+    let mut pendulum_hanging_still_tracker = PendulumHangingStillTracker::new(5.0, 1.0);
+    let mut u_old = 0.0;
+    let mut control_mode = ControlMode::Balance;
+
     loop {
         Timer::at(next).await;
 
@@ -152,25 +167,58 @@ async fn main(spawner: Spawner) -> ! {
         let dt_us = elapsed.as_micros() as u32;
         let t_us = started.as_micros();
 
-        let MotionState {
-            position_steps,
-            velocity_steps_s,
-        } = motion_state();
-        let x = position_steps as f32 * METERS_PER_STEP;
-        let x_dot = velocity_steps_s as f32 * METERS_PER_STEP;
-
         let theta_raw = encoder.read_calibrated_angle_radians().unwrap();
-        let (theta, theta_dot) = theta_filter.update(theta_raw, old_u, dt);
 
-        if theta.abs() > FALL_ANGLE_RAD {
-            panic!("Fell");
+        let ms = motion_state();
+        let x = ms.position_steps as f32 * hardware::METERS_PER_STEP;
+        let x_dot = ms.velocity_steps_s as f32 * hardware::METERS_PER_STEP;
+        let (theta, theta_dot) = theta_filter.update(theta_raw, u_old, dt);
+        let theta_with_zero_down = wrap_angle_signed_radians(theta - PI);
+        pendulum_hanging_still_tracker.update(theta_with_zero_down, dt);
+
+        let driver_enabled = en_sense.enabled();
+        if !driver_enabled {
+            control_mode = ControlMode::Off;
         }
-        let state = [x, x_dot, theta, theta_dot];
+        match control_mode {
+            ControlMode::Balance => {
+                if theta.abs() > control::FALL_ANGLE_RAD {
+                    control_mode = ControlMode::Swingup;
+                }
+            }
+            ControlMode::Swingup => {
+                if theta.abs() < control::HANDOVER_ANGLE_RAD && x.abs() < control::HANDOVER_X_M {
+                    control_mode = ControlMode::Balance
+                } else if pendulum_hanging_still_tracker.is_hanging_still() {
+                    control_mode = ControlMode::Kick;
+                }
+            }
+            ControlMode::Kick => {} // temp
+            ControlMode::Off => {
+                if driver_enabled {
+                    if theta.abs() < control::HANDOVER_ANGLE_RAD && x.abs() < control::HANDOVER_X_M
+                    {
+                        control_mode = ControlMode::Balance;
+                    } else {
+                        control_mode = ControlMode::Swingup;
+                    }
+                }
+            }
+        }
 
-        let u = apply_gain(state, LQR_GAIN).clamp(-MAX_ACCEL_M_S2, MAX_ACCEL_M_S2);
-        let accel_steps_s2 = (u * STEPS_PER_METER) as i32;
-        set_target_acceleration(accel_steps_s2);
-        old_u = u;
+        let u = match control_mode {
+            ControlMode::Balance => balance(x, x_dot, theta, theta_dot),
+            ControlMode::Swingup => swingup(x, x_dot, theta_with_zero_down, theta_dot),
+            ControlMode::Kick => 0.0, //temp
+            ControlMode::Off => 0.0,
+        };
+        let accel_steps_s2 = (u * hardware::STEPS_PER_METER) as i32;
+        if driver_enabled {
+            set_target_acceleration(accel_steps_s2);
+        } else {
+            driver_forced_stop();
+        }
+        u_old = u;
         log_datasample!(
             t_us,
             x,
@@ -185,10 +233,106 @@ async fn main(spawner: Spawner) -> ! {
     }
 }
 
+fn balance(x: f32, x_dot: f32, theta: f32, theta_dot: f32) -> f32 {
+    apply_gain([x, x_dot, theta, theta_dot], lqr::GAIN)
+        .clamp(-control::MAX_ACCEL_M_S2, control::MAX_ACCEL_M_S2)
+}
+
+fn swingup(x: f32, x_dot: f32, theta: f32, theta_dot: f32) -> f32 {
+    use physical::{G_M_S2, L_EFF_M, M_EFF};
+    use swingup_config::{K_E, K_X, K_X_DOT, TARGET_ENERGY_SCALE};
+    let cos_theta = theta.cos();
+    let e = 0.5 * M_EFF * L_EFF_M * L_EFF_M * theta_dot * theta_dot
+        + M_EFF * G_M_S2 * L_EFF_M * (1.0 - cos_theta);
+    let e_target = 2.0 * M_EFF * G_M_S2 * L_EFF_M * TARGET_ENERGY_SCALE;
+    let u_cmd = K_E * (e - e_target) * theta_dot * cos_theta - K_X * x - K_X_DOT * x_dot;
+    cbf(u_cmd, x, x_dot)
+}
+
+fn cbf(u_cmd: f32, x: f32, x_dot: f32) -> f32 {
+    use cbf_config::{ALPHA, W, X_LIMIT_M};
+    use control::MAX_ACCEL_M_S2;
+    let a = -2.0 * x_dot / (W * W);
+    let h = X_LIMIT_M * X_LIMIT_M - x * x - x_dot * x_dot / (W * W);
+    if x_dot.abs() < 1e-4 {
+        return u_cmd.clamp(-MAX_ACCEL_M_S2, MAX_ACCEL_M_S2);
+    }
+
+    let b = 2.0 * x * x_dot - ALPHA * h;
+    let u_cbf = b / a;
+
+    let mut low = -MAX_ACCEL_M_S2;
+    let mut high = MAX_ACCEL_M_S2;
+    if a > 0.0 {
+        low = low.max(u_cbf);
+    } else {
+        high = high.min(u_cbf);
+    }
+
+    if low > high {
+        return if x_dot > 0.0 {
+            -MAX_ACCEL_M_S2
+        } else {
+            MAX_ACCEL_M_S2
+        };
+    }
+
+    u_cmd.clamp(low, high)
+}
+
+struct EnSense<'i> {
+    pin: gpio::Input<'i>,
+}
+
+impl<'i> EnSense<'i> {
+    fn new(pin: impl gpio::InputPin + 'i) -> Self {
+        let pin = gpio::Input::new(pin, gpio::InputConfig::default().with_pull(gpio::Pull::Up));
+        Self { pin }
+    }
+    fn enabled(&self) -> bool {
+        self.pin.is_low()
+    }
+}
+
+struct PendulumHangingStillTracker {
+    zero_threshold_rad: f32,
+    time_within_zero: f32,
+    required_time_within_zero: f32,
+}
+
+impl PendulumHangingStillTracker {
+    fn new(zero_threshold_deg: f32, time_required_s: f32) -> Self {
+        Self {
+            zero_threshold_rad: zero_threshold_deg.to_radians(),
+            required_time_within_zero: time_required_s,
+            time_within_zero: 0.0,
+        }
+    }
+    fn update(&mut self, theta: f32, dt: f32) -> bool {
+        if theta.abs() > self.zero_threshold_rad {
+            self.time_within_zero = 0.0;
+        } else {
+            self.time_within_zero += dt;
+        }
+        self.is_hanging_still()
+    }
+    fn is_hanging_still(&self) -> bool {
+        self.time_within_zero >= self.required_time_within_zero
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ControlMode {
+    Balance,
+    Swingup,
+    Kick,
+    Off,
+}
+
 pub fn step_channel<'ch>(
     rmt_channel: ChannelCreator<'ch, Async, 0>,
     memsize: u8,
-    pin: impl OutputPin + 'ch,
+    pin: impl gpio::OutputPin + 'ch,
 ) -> esp_hal::rmt::Channel<'ch, Async, esp_hal::rmt::Tx> {
     rmt_channel
         .configure_tx(
@@ -196,27 +340,28 @@ pub fn step_channel<'ch>(
                 .with_clk_divider(1)
                 .with_memsize(memsize)
                 .with_idle_output(true)
-                .with_idle_output_level(Level::Low),
+                .with_idle_output_level(gpio::Level::Low),
         )
         .unwrap()
         .with_pin(pin)
 }
 
-fn apply_gain(state: StateVector, gain: GainMatrix) -> f32 {
-    (0..state.len()).map(|i| state[i] * gain[i]).sum()
+fn apply_gain<const N: usize>(state: [f32; N], gain: [f32; N]) -> f32 {
+    (0..N).map(|i| state[i] * gain[i]).sum()
 }
 
 fn configure_stepper<U: embedded_io::Read + embedded_io::Write>(tmc_driver: &mut Tmc2209<U>) {
     tmc_driver.enable_spreadcycle().unwrap();
 
-    let (run_current, vsense) = tmc2209_uart::calculate_current_settings(IRUN_MA, RSENSE).unwrap();
+    let (run_current, vsense) =
+        tmc2209_uart::calculate_current_settings(hardware::IRUN_MA, hardware::RSENSE).unwrap();
     tmc_driver
-        .set_current(run_current, run_current / 2, 6)
+        .set_current(run_current, run_current / 4, 6)
         .unwrap();
 
     let mut chopconf = tmc2209_uart::registers::Chopconf::default();
     chopconf
-        .set_microstep_resolution(MICROSTEP_RES)
+        .set_microstep_resolution(hardware::MICROSTEP_RES)
         .set_vsense(vsense)
         .set_intpol(false)
         .set_toff(4)

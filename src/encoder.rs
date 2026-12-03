@@ -1,7 +1,7 @@
 use AS5600_Driver::{AS56Error, AS5600Driver, AS5600Interface};
 use core::f32::consts::PI;
 
-use crate::config::ENCODER_TICKS_PER_REVOLUTION;
+use crate::config::hardware::ENCODER_TICKS_PER_REVOLUTION;
 
 pub struct Encoder<I2C> {
     as5600: AS5600Driver<I2C>,

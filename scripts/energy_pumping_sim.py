@@ -5,22 +5,25 @@ import cartpole_params
 
 PARAMS = cartpole_params.load()
 PHYS = cartpole_params.pendulum(PARAMS)
-GAINS = cartpole_params.energy_gains(PARAMS)
+GAINS = cartpole_params.swingup_gains(PARAMS)
 SIM = PARAMS["sim"]
+CONTROL = PARAMS["control"]
+HARDWARE = PARAMS["hardware"]
 
 kx = GAINS["kx"]
 kv = GAINS["kv"]
 kE = GAINS["kE"]
 w = GAINS["w"]
 alpha = GAINS["alpha"]
+target_energy_scale = GAINS["target_energy_scale"]
 
 g = PHYS.g
 m = PHYS.m_eff
 l = PHYS.l_eff
 mu = PHYS.mu
-rail_halflength = SIM["rail_half_length_m"]
-x_soft = SIM["soft_rail_half_length_m"]
-umax = SIM["max_accel_m_s2"]
+rail_halflength = HARDWARE["rail_half_length_m"]
+x_soft_limit = GAINS["x_limit"]
+umax = CONTROL["max_accel_m_s2"]
 dt = SIM["dt_s"]
 t_end = SIM["t_end_s"]
 x0 = SIM["x0_m"]
@@ -34,7 +37,8 @@ def control(s):
     x, v, th, thd = s
     c = np.cos(th)
     E = (0.5*m*l**2*thd**2 + m*g*l*(1 - c))
-    u_cmd = kE*(E - 2*m*g*l)*thd*c - kx*x - kv*v
+    E_TARGET = 2*m*g*l * target_energy_scale
+    u_cmd = kE*(E - E_TARGET)*thd*c - kx*x - kv*v
 
     return cbf(u_cmd, x, v), u_cmd
 
@@ -48,7 +52,7 @@ def cbf(u_cmd, x, v):
     # -(2/w^2)*v*u >= 2*x*v - alpha*h(x, v)
     # (    a    )u >= (        b          )
     a = -2.0*v / w**2
-    h = x_soft**2 - x**2 - v**2/w**2
+    h = x_soft_limit**2 - x**2 - v**2/w**2
 
     if abs(v) < 1e-4:
         return np.clip(u_cmd, -umax, umax)
@@ -83,7 +87,7 @@ def acceleration(s, u):
 
 def simulate():
     s = np.array([x0, 0.0, th0, 0.0])
-    hits =  0
+    hits = 0
     N = int(t_end/dt)
     H = np.empty((N+1, 7))  # t, x, v, th, thd, u, u_cmd
     for k in range(N):
@@ -125,14 +129,15 @@ def plot(H):
     ax[0].plot(t, x)
     ax[0].axhline(rail_halflength, ls="--", c="r")
     ax[0].axhline(-rail_halflength, ls="--", c="r")
-    ax[0].axhline(x_soft, ls="--", c="y")
-    ax[0].axhline(-x_soft, ls="--", c="y")
+    ax[0].axhline(x_soft_limit, ls="--", c="y")
+    ax[0].axhline(-x_soft_limit, ls="--", c="y")
     ax[0].set_ylabel("x [m]")
     w = np.where(np.abs(x) >= rail_halflength - 1e-12)[0]
     if len(w):
         ax[0].plot(t[w], x[w], "rx", ms=4)          # wall kisses
     ax[1].plot(t, th)
     ax[1].axhline(np.pi, ls="--", c="g")
+    ax[1].axhline(-np.pi, ls="--", c="g")
     ax[1].axhline(0, ls=":", c="k")
     ax[1].set_ylabel(r"$\theta$ [rad]")
     ax[2].plot(t, E)

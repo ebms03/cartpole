@@ -12,10 +12,27 @@ r = 0.05
 up_angle_ticks = 1451
 
 [control]
-lqr_gain = [100.0000000000, 64.5806392740, 165.3308224315, 23.3123207373]
 control_period_us = 500
 theta_dot_filter_tau_s = 0.015
 fall_angle_deg = 30.0
+handover_angle_deg = 20.0
+handover_x_m = 0.03
+# Authoritative acceleration limit; step units are derived in config.rs.
+max_accel_m_s2 = 10.0
+
+[control.lqr]
+gain = [100.0000000000, 64.5806392740, 165.3308224315, 23.3123207373]
+
+[control.swingup]
+k_e = 10.0
+k_x = 2.0
+k_x_dot = 2.8284271247
+target_energy_scale = 1.05
+
+[control.cbf]
+alpha = 2.0
+w = 7.0
+x_limit_m = 0.05
 
 [hardware]
 microsteps = 16
@@ -29,9 +46,9 @@ i2c_frequency_khz = 400
 tmc_uart_address = 3
 tmc_uart_baud = 115_200
 log_angle_sample_period_us = 1_000
+rail_half_length_m = 0.07
 
 [motion]
-max_accel_step_s2 = 1_000_000
 step_gen_tick_hz = 10_000_000
 high_ticks = 10
 block_us = 500
@@ -47,12 +64,3 @@ dt_s = 0.005
 t_end_s = 15.0
 x0_m = 0.0
 theta0_rad = 0.05
-rail_half_length_m = 0.07
-soft_rail_half_length_m = 0.05
-max_accel_m_s2 = 10.0
-
-[sim.gains]
-k_e = 10.0  # energy
-k_x = 2.0   # position, centering
-alpha = 2.0 # cfb decay
-w = 7.0     # cfb radius

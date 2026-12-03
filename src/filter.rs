@@ -1,6 +1,9 @@
 use micromath::F32Ext;
 
-use crate::config::{INV_L_EFF_M, PENDULUM_WN, THETA_DOT_FILTER_TAU_S};
+use crate::config::{
+    control::THETA_DOT_FILTER_TAU_S,
+    physical::{INV_L_EFF_M, PENDULUM_WN},
+};
 use crate::encoder::wrap_angle_signed_radians;
 
 pub struct ThetaFilter {
@@ -30,7 +33,7 @@ impl ThetaFilter {
         self.theta_dot = theta_dot_pred + (beta / dt) * r;
         self.estimate()
     }
-    pub fn estimate(&mut self) -> (f32, f32) {
+    pub fn estimate(&self) -> (f32, f32) {
         (self.theta, self.theta_dot)
     }
 }

@@ -11,6 +11,163 @@ fn main() {
     println!("cargo:rustc-link-arg=-Tlinkall.x");
 }
 
+#[derive(Clone, Copy)]
+enum Ty {
+    F32,
+    F32x4,
+    U8,
+    U16,
+    U32,
+    U64,
+    I64,
+    Usize,
+}
+
+impl Ty {
+    fn name(self) -> &'static str {
+        match self {
+            Ty::F32 => "f32",
+            Ty::F32x4 => "[f32; 4]",
+            Ty::U8 => "u8",
+            Ty::U16 => "u16",
+            Ty::U32 => "u32",
+            Ty::U64 => "u64",
+            Ty::I64 => "i64",
+            Ty::Usize => "usize",
+        }
+    }
+}
+
+struct Param {
+    section: &'static [&'static str],
+    key: &'static str,
+    name: &'static str,
+    ty: Ty,
+}
+
+const fn param_def(
+    section: &'static [&'static str],
+    key: &'static str,
+    name: &'static str,
+    ty: Ty,
+) -> Param {
+    Param {
+        section,
+        key,
+        name,
+        ty,
+    }
+}
+
+const PARAMS: &[Param] = &[
+    param_def(
+        &["calibration"],
+        "up_angle_ticks",
+        "UP_ANGLE_TICKS",
+        Ty::U16,
+    ),
+    param_def(
+        &["control"],
+        "control_period_us",
+        "CONTROL_PERIOD_US",
+        Ty::U64,
+    ),
+    param_def(
+        &["control"],
+        "theta_dot_filter_tau_s",
+        "THETA_DOT_FILTER_TAU_S",
+        Ty::F32,
+    ),
+    param_def(&["control"], "fall_angle_deg", "FALL_ANGLE_DEG", Ty::F32),
+    param_def(
+        &["control"],
+        "handover_angle_deg",
+        "HANDOVER_ANGLE_DEG",
+        Ty::F32,
+    ),
+    param_def(&["control"], "handover_x_m", "HANDOVER_X_M", Ty::F32),
+    param_def(&["control"], "max_accel_m_s2", "MAX_ACCEL_M_S2", Ty::F32),
+    param_def(&["control", "lqr"], "gain", "GAIN", Ty::F32x4),
+    param_def(&["control", "swingup"], "k_e", "K_E", Ty::F32),
+    param_def(&["control", "swingup"], "k_x", "K_X", Ty::F32),
+    param_def(&["control", "swingup"], "k_x_dot", "K_X_DOT", Ty::F32),
+    param_def(
+        &["control", "swingup"],
+        "target_energy_scale",
+        "TARGET_ENERGY_SCALE",
+        Ty::F32,
+    ),
+    param_def(&["control", "cbf"], "alpha", "ALPHA", Ty::F32),
+    param_def(&["control", "cbf"], "w", "W", Ty::F32),
+    param_def(&["control", "cbf"], "x_limit_m", "X_LIMIT_M", Ty::F32),
+    param_def(&["hardware"], "microsteps", "MICROSTEPS", Ty::Usize),
+    param_def(
+        &["hardware"],
+        "full_steps_per_revolution",
+        "FULL_STEPS_PER_REVOLUTION",
+        Ty::Usize,
+    ),
+    param_def(&["hardware"], "rsense_ohm", "RSENSE", Ty::F32),
+    param_def(&["hardware"], "irun_ma", "IRUN_MA", Ty::U16),
+    param_def(&["hardware"], "pulley_teeth", "PULLEY_TEETH", Ty::Usize),
+    param_def(&["hardware"], "belt_pitch_m", "BELT_PITCH_M", Ty::F32),
+    param_def(
+        &["hardware"],
+        "encoder_ticks_per_revolution",
+        "ENCODER_TICKS_PER_REVOLUTION",
+        Ty::U16,
+    ),
+    param_def(
+        &["hardware"],
+        "i2c_frequency_khz",
+        "I2C_FREQUENCY_KHZ",
+        Ty::U32,
+    ),
+    param_def(
+        &["hardware"],
+        "tmc_uart_address",
+        "TMC_UART_ADDRESS",
+        Ty::U8,
+    ),
+    param_def(&["hardware"], "tmc_uart_baud", "TMC_UART_BAUD", Ty::U32),
+    param_def(
+        &["hardware"],
+        "log_angle_sample_period_us",
+        "LOG_ANGLE_SAMPLE_PERIOD_US",
+        Ty::U64,
+    ),
+    param_def(
+        &["hardware"],
+        "rail_half_length_m",
+        "RAIL_HALF_LENGTH_M",
+        Ty::F32,
+    ),
+    param_def(&["motion"], "step_gen_tick_hz", "STEP_GEN_TICK_HZ", Ty::U32),
+    param_def(&["motion"], "high_ticks", "HIGH_TICKS", Ty::U16),
+    param_def(&["motion"], "block_us", "BLOCK_US", Ty::U32),
+    param_def(
+        &["motion"],
+        "max_steps_per_block",
+        "MAX_STEPS_PER_BLOCK",
+        Ty::Usize,
+    ),
+    param_def(&["motion"], "min_velocity_steps_s", "MIN_VELOCITY", Ty::U32),
+    param_def(&["motion"], "max_velocity_steps_s", "MAX_VELOCITY", Ty::U32),
+    param_def(
+        &["motion"],
+        "position_deadband_steps",
+        "POSITION_DEADBAND_STEPS",
+        Ty::I64,
+    ),
+    param_def(&["motion"], "rmt_memsize", "RMT_MEMSIZE", Ty::U8),
+    param_def(
+        &["motion"],
+        "dir_setup_delay_us",
+        "DIR_SETUP_DELAY_US",
+        Ty::U32,
+    ),
+];
+
 fn generate_params() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("params.toml");
     println!("cargo:rerun-if-changed=params.toml");
@@ -26,18 +183,6 @@ fn generate_params() {
         "params.toml: [hardware.microsteps] must be one of 1, 2, 4, 8, 16, 32, 64, 128, 256"
     );
 
-    let lqr_gain = f32_array_param(&doc, &["control"], "lqr_gain");
-    assert_eq!(
-        lqr_gain.len(),
-        4,
-        "params.toml: [control.lqr_gain] must contain exactly 4 values"
-    );
-    let lqr_gain = lqr_gain
-        .iter()
-        .map(|value| f32_literal(*value))
-        .collect::<Vec<_>>()
-        .join(", ");
-
     let mut out = String::new();
     writeln!(
         out,
@@ -45,170 +190,21 @@ fn generate_params() {
     )
     .unwrap();
     writeln!(out).unwrap();
-    writeln!(
-        out,
-        "pub const UP_ANGLE_TICKS: u16 = {};",
-        u16_param(&doc, &["calibration"], "up_angle_ticks")
-    )
-    .unwrap();
-    writeln!(out, "pub const LQR_GAIN: crate::GainMatrix = [{lqr_gain}];").unwrap();
-    writeln!(
-        out,
-        "pub const CONTROL_PERIOD_US: u64 = {};",
-        u64_param(&doc, &["control"], "control_period_us")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const THETA_DOT_FILTER_TAU_S: f32 = {};",
-        f32_literal(f32_param(&doc, &["control"], "theta_dot_filter_tau_s"))
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const FALL_ANGLE_DEG: f32 = {};",
-        f32_literal(f32_param(&doc, &["control"], "fall_angle_deg"))
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const MICROSTEPS: usize = {};",
-        usize_param(&doc, &["hardware"], "microsteps")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const FULL_STEPS_PER_REVOLUTION: usize = {};",
-        usize_param(&doc, &["hardware"], "full_steps_per_revolution")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const RSENSE: f32 = {};",
-        f32_literal(f32_param(&doc, &["hardware"], "rsense_ohm"))
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const IRUN_MA: u16 = {};",
-        u16_param(&doc, &["hardware"], "irun_ma")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const PULLEY_TEETH: usize = {};",
-        usize_param(&doc, &["hardware"], "pulley_teeth")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const BELT_PITCH_M: f32 = {};",
-        f32_literal(f32_param(&doc, &["hardware"], "belt_pitch_m"))
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const ENCODER_TICKS_PER_REVOLUTION: u16 = {};",
-        u16_param(&doc, &["hardware"], "encoder_ticks_per_revolution")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const I2C_FREQUENCY_KHZ: u32 = {};",
-        u32_param(&doc, &["hardware"], "i2c_frequency_khz")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const TMC_UART_ADDRESS: u8 = {};",
-        u8_param(&doc, &["hardware"], "tmc_uart_address")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const TMC_UART_BAUD: u32 = {};",
-        u32_param(&doc, &["hardware"], "tmc_uart_baud")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const LOG_ANGLE_SAMPLE_PERIOD_US: u64 = {};",
-        u64_param(&doc, &["hardware"], "log_angle_sample_period_us")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const LOG_PARAMS: &str = \"encoder_ticks_per_revolution={} control_period_us={} sample_period_us={}\";",
-        u16_param(&doc, &["hardware"], "encoder_ticks_per_revolution"),
-        u64_param(&doc, &["control"], "control_period_us"),
-        u64_param(&doc, &["hardware"], "log_angle_sample_period_us")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const MAX_ACCEL_STEP_S2: i32 = {};",
-        i32_param(&doc, &["motion"], "max_accel_step_s2")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const STEP_GEN_TICK_HZ: u32 = {};",
-        u32_param(&doc, &["motion"], "step_gen_tick_hz")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const HIGH_TICKS: u16 = {};",
-        u16_param(&doc, &["motion"], "high_ticks")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const BLOCK_US: u32 = {};",
-        u32_param(&doc, &["motion"], "block_us")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const MAX_STEPS_PER_BLOCK: usize = {};",
-        usize_param(&doc, &["motion"], "max_steps_per_block")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const MIN_VELOCITY: u32 = {};",
-        u32_param(&doc, &["motion"], "min_velocity_steps_s")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const MAX_VELOCITY: u32 = {};",
-        u32_param(&doc, &["motion"], "max_velocity_steps_s")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const POSITION_DEADBAND_STEPS: i64 = {};",
-        i64_param(&doc, &["motion"], "position_deadband_steps")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const RMT_MEMSIZE: u8 = {};",
-        u8_param(&doc, &["motion"], "rmt_memsize")
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "pub const DIR_SETUP_DELAY_US: u32 = {};",
-        u32_param(&doc, &["motion"], "dir_setup_delay_us")
-    )
-    .unwrap();
 
-    let l0 = f32_param(&doc, &["physical"], "l0_m") as f64;
-    let l1 = f32_param(&doc, &["physical"], "l1_m") as f64;
-    let g = f32_param(&doc, &["physical"], "g_m_s2") as f64;
-    let mu = f32_param(&doc, &["physical"], "mu") as f64;
+    write_physical_module(&mut out, &doc);
+    write_param_modules(&mut out, &doc);
+    writeln!(out).unwrap();
+    write_logging_module(&mut out, &doc);
+
+    let dest = Path::new(&std::env::var("OUT_DIR").unwrap()).join("params.rs");
+    std::fs::write(dest, out).unwrap();
+}
+
+fn write_physical_module(out: &mut String, doc: &DocumentMut) {
+    let l0 = f32_param(doc, &["physical"], "l0_m") as f64;
+    let l1 = f32_param(doc, &["physical"], "l1_m") as f64;
+    let g = f32_param(doc, &["physical"], "g_m_s2") as f64;
+    let mu = f32_param(doc, &["physical"], "mu") as f64;
 
     let length = l0 + l1;
     let offset = (l0 - l1) / 2.0;
@@ -218,39 +214,141 @@ fn generate_params() {
     );
     let inertia = length * length / 12.0 + offset * offset;
     let l_eff = inertia / offset;
+    let m_eff = inertia / (l_eff * l_eff);
     let wn = (g / l_eff).sqrt();
-    let wn_sq = wn * wn;
-    let inv_l_eff = 1.0 / l_eff;
 
-    writeln!(out, "pub const G_M_S2: f32 = {};", f32_literal(g as f32)).unwrap();
-    writeln!(out, "pub const MU: f32 = {};", f32_literal(mu as f32)).unwrap();
+    writeln!(out, "pub mod physical {{").unwrap();
     writeln!(
         out,
-        "pub const L_EFF_M: f32 = {};",
+        "    pub const G_M_S2: f32 = {};",
+        f32_literal(g as f32)
+    )
+    .unwrap();
+    writeln!(out, "    pub const MU: f32 = {};", f32_literal(mu as f32)).unwrap();
+    writeln!(
+        out,
+        "    pub const L_EFF_M: f32 = {};",
         f32_literal(l_eff as f32)
     )
     .unwrap();
     writeln!(
         out,
-        "pub const INV_L_EFF_M: f32 = {};",
-        f32_literal(inv_l_eff as f32)
+        "    pub const INV_L_EFF_M: f32 = {};",
+        f32_literal((1.0 / l_eff) as f32)
     )
     .unwrap();
     writeln!(
         out,
-        "pub const PENDULUM_WN: f32 = {};",
+        "    pub const M_EFF: f32 = {};",
+        f32_literal(m_eff as f32)
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "    pub const PENDULUM_WN: f32 = {};",
         f32_literal(wn as f32)
     )
     .unwrap();
     writeln!(
         out,
-        "pub const PENDULUM_WN_SQ: f32 = {};",
-        f32_literal(wn_sq as f32)
+        "    pub const PENDULUM_WN_SQ: f32 = {};",
+        f32_literal((wn * wn) as f32)
     )
     .unwrap();
+    writeln!(out, "}}").unwrap();
+    writeln!(out).unwrap();
+}
 
-    let dest = Path::new(&std::env::var("OUT_DIR").unwrap()).join("params.rs");
-    std::fs::write(dest, out).unwrap();
+fn write_param_modules(out: &mut String, doc: &DocumentMut) {
+    let mut stack: Vec<&str> = Vec::new();
+    let mut current_section: Option<&[&str]> = None;
+
+    for param in PARAMS {
+        let section_changed = match current_section {
+            Some(section) => section != param.section,
+            None => true,
+        };
+        if section_changed {
+            let common = stack
+                .iter()
+                .zip(param.section.iter())
+                .take_while(|(open, section)| open == section)
+                .count();
+            for _ in common..stack.len() {
+                stack.pop();
+                writeln!(out, "{}}}", indent(stack.len())).unwrap();
+            }
+            if !out.ends_with("\n\n") {
+                writeln!(out).unwrap();
+            }
+            for part in param.section[common..].iter().copied() {
+                writeln!(out, "{}pub mod {part} {{", indent(stack.len())).unwrap();
+                stack.push(part);
+            }
+            current_section = Some(param.section);
+        }
+        write_param(out, doc, param, stack.len());
+    }
+
+    while stack.pop().is_some() {
+        writeln!(out, "{}}}", indent(stack.len())).unwrap();
+    }
+}
+
+fn write_param(out: &mut String, doc: &DocumentMut, param: &Param, depth: usize) {
+    let value = match param.ty {
+        Ty::F32 => f32_literal(f32_param(doc, param.section, param.key)),
+        Ty::F32x4 => {
+            let values = f32_array_param(doc, param.section, param.key);
+            assert_eq!(
+                values.len(),
+                4,
+                "params.toml: [{}.{}] must contain exactly 4 values",
+                param.section.join("."),
+                param.key
+            );
+            format!(
+                "[{}]",
+                values
+                    .iter()
+                    .map(|value| f32_literal(*value))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
+        Ty::U8 => u8_param(doc, param.section, param.key).to_string(),
+        Ty::U16 => u16_param(doc, param.section, param.key).to_string(),
+        Ty::U32 => u32_param(doc, param.section, param.key).to_string(),
+        Ty::U64 => u64_param(doc, param.section, param.key).to_string(),
+        Ty::I64 => i64_param(doc, param.section, param.key).to_string(),
+        Ty::Usize => usize_param(doc, param.section, param.key).to_string(),
+    };
+    writeln!(
+        out,
+        "{}pub const {}: {} = {};",
+        indent(depth),
+        param.name,
+        param.ty.name(),
+        value
+    )
+    .unwrap();
+}
+
+fn indent(depth: usize) -> String {
+    "    ".repeat(depth)
+}
+
+fn write_logging_module(out: &mut String, doc: &DocumentMut) {
+    writeln!(out, "pub mod logging {{").unwrap();
+    writeln!(
+        out,
+        "    pub const PARAMS: &str = \"encoder_ticks_per_revolution={} control_period_us={} sample_period_us={}\";",
+        u16_param(doc, &["hardware"], "encoder_ticks_per_revolution"),
+        u64_param(doc, &["control"], "control_period_us"),
+        u64_param(doc, &["hardware"], "log_angle_sample_period_us")
+    )
+    .unwrap();
+    writeln!(out, "}}").unwrap();
 }
 
 fn param<'a>(doc: &'a DocumentMut, section: &[&str], key: &str) -> &'a Item {
@@ -321,16 +419,6 @@ fn i64_param(doc: &DocumentMut, section: &[&str], key: &str) -> i64 {
     param(doc, section, key).as_integer().unwrap_or_else(|| {
         panic!(
             "params.toml: [{}.{}] must be an integer",
-            section.join("."),
-            key
-        )
-    })
-}
-
-fn i32_param(doc: &DocumentMut, section: &[&str], key: &str) -> i32 {
-    i64_param(doc, section, key).try_into().unwrap_or_else(|_| {
-        panic!(
-            "params.toml: [{}.{}] is out of range for i32",
             section.join("."),
             key
         )

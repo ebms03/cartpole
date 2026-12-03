@@ -1,7 +1,10 @@
 #![no_std]
 #![no_main]
 
-use cartpole::config::{I2C_FREQUENCY_KHZ, LOG_ANGLE_SAMPLE_PERIOD_US, LOG_PARAMS};
+use cartpole::config::{
+    hardware::{I2C_FREQUENCY_KHZ, LOG_ANGLE_SAMPLE_PERIOD_US},
+    logging::PARAMS as LOG_PARAMS,
+};
 use cartpole::encoder::Encoder;
 use cartpole::logging::{self, ANGLE_COLUMNS};
 use cartpole::{log_datasample, log_error};

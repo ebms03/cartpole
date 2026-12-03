@@ -43,18 +43,17 @@ def pendulum(params: dict | None = None) -> Pendulum:
     return Pendulum(g, mu, length, offset, inertia, l_eff, m_eff, wn)
 
 
-def energy_gains(params: dict | None = None) -> dict:
+def swingup_gains(params: dict | None = None) -> dict:
     if params is None:
         params = load()
-    gains = params["sim"]["gains"]
-    kx = gains["k_x"]
-    w = gains["w"]
-    alpha = gains["alpha"]
-    kE = gains["k_e"]
+    swingup = params["control"]["swingup"]
+    cbf = params["control"]["cbf"]
     return {
-        "kE": kE,
-        "kx": kx,
-        "w": w,
-        "alpha": alpha,
-        "kv": 2.0 * math.sqrt(kx),
+        "kE": swingup["k_e"],
+        "kx": swingup["k_x"],
+        "kv": swingup["k_x_dot"],
+        "w": cbf["w"],
+        "alpha": cbf["alpha"],
+        "x_limit": cbf["x_limit_m"],
+        "target_energy_scale": swingup["target_energy_scale"],
     }
