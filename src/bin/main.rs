@@ -30,7 +30,7 @@ use embassy_time::{Duration, Instant, Timer};
 use esp_hal::{
     Async,
     clock::CpuClock,
-    gpio::{self},
+    gpio::{self, Output},
     i2c::master::{self as i2c, I2c},
     rmt::{ChannelCreator, TxChannelConfig, TxChannelCreator},
     system::Stack,
@@ -79,21 +79,39 @@ async fn main(spawner: Spawner) -> ! {
         peripherals.GPIO32,
     );
 
-    let en_sense_pin = peripherals.GPIO5;
+    let en_sense_pin = peripherals.GPIO18;
 
-    let step_pin = peripherals.GPIO7;
-    let dir_pin = peripherals.GPIO6;
+    let step_pin = peripherals.GPIO5;
+    let dir_pin = peripherals.GPIO4;
 
-    let tx_pin = peripherals.GPIO16;
-    let rx_pin = peripherals.GPIO17;
+    let tx_pin = peripherals.GPIO6;
+    let rx_pin = peripherals.GPIO7;
 
-    let sda_pin = peripherals.GPIO9;
-    let scl_pin = peripherals.GPIO10;
+    let sda_pin = peripherals.GPIO2;
+    let scl_pin = peripherals.GPIO1;
+
+    let ms1_pin = peripherals.GPIO17;
+    let ms2_pin = peripherals.GPIO16;
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
     event_log::init_logger();
     info!("Embassy initialized!");
+
+    esp_rtos::start_second_core(
+        peripherals.CPU_CTRL,
+        peripherals.FROM_CPU_INTR1,
+        LOG_STACK.take(),
+        move || {
+            let (_, tx) = UsbSerialJtag::new(peripherals.USB_DEVICE)
+                .into_async()
+                .split();
+            let executor = LOG_EXECUTOR.init(Executor::new());
+            executor.run(|spawner| {
+                spawner.spawn(logging::log_writer_task(LOG_PARAMS, tx).unwrap());
+            });
+        },
+    );
 
     let tmc_uart = Uart::new(
         peripherals.UART0,
@@ -102,7 +120,10 @@ async fn main(spawner: Spawner) -> ! {
     .unwrap()
     .with_tx(tx_pin)
     .with_rx(rx_pin);
-    let mut tmc_driver = Tmc2209::new(tmc_uart, hardware::TMC_UART_ADDRESS);
+
+    Output::new(ms1_pin, gpio::Level::Low, Default::default()).set_low();
+    Output::new(ms2_pin, gpio::Level::Low, Default::default()).set_low();
+    let mut tmc_driver = Tmc2209::new(tmc_uart, 0);
     configure_stepper(&mut tmc_driver);
     info!("Stepper driver initialized!");
 
@@ -128,21 +149,6 @@ async fn main(spawner: Spawner) -> ! {
         .unwrap(),
     );
 
-    esp_rtos::start_second_core(
-        peripherals.CPU_CTRL,
-        peripherals.FROM_CPU_INTR1,
-        LOG_STACK.take(),
-        move || {
-            let (_, tx) = UsbSerialJtag::new(peripherals.USB_DEVICE)
-                .into_async()
-                .split();
-            let executor = LOG_EXECUTOR.init(Executor::new());
-            executor.run(|spawner| {
-                spawner.spawn(logging::log_writer_task(LOG_PARAMS, tx).unwrap());
-            });
-        },
-    );
-
     let en_sense = EnSense::new(en_sense_pin);
 
     let period = Duration::from_micros(control::CONTROL_PERIOD_US);
@@ -151,9 +157,10 @@ async fn main(spawner: Spawner) -> ! {
 
     let mut theta_filter = ThetaFilter::new(encoder.read_calibrated_angle_radians().unwrap(), 0.0);
 
-    let mut pendulum_hanging_still_tracker = PendulumHangingStillTracker::new(5.0, 1.0);
+    let mut pendulum_hanging_still_tracker = PendulumHangingStillTracker::new(2.0, 1.0);
     let mut u_old = 0.0;
     let mut control_mode = ControlMode::Balance;
+    let mut crashed = false;
 
     loop {
         Timer::at(next).await;
@@ -177,12 +184,18 @@ async fn main(spawner: Spawner) -> ! {
         let x_dot = ms.velocity_steps_s as f32 * hardware::METERS_PER_STEP;
         let (theta, theta_dot) = theta_filter.update(theta_raw, u_old, dt);
         let theta_with_zero_down = wrap_angle_signed_radians(theta - PI);
+        let theta_dot_with_zero_down = -theta_dot;
         pendulum_hanging_still_tracker.update(theta_with_zero_down, dt);
 
-        let driver_enabled = true; //en_sense.enabled(); not yet wired
+        let driver_enabled = en_sense.enabled();
         let previous_mode = control_mode;
         if !driver_enabled {
             control_mode = ControlMode::Off;
+            crashed = false;
+        }
+        if x.abs() >= hardware::RAIL_HALF_LENGTH_M {
+            control_mode = ControlMode::Crashed;
+            crashed = true;
         }
         match control_mode {
             ControlMode::Balance => {
@@ -191,17 +204,29 @@ async fn main(spawner: Spawner) -> ! {
                 }
             }
             ControlMode::Swingup => {
-                if theta.abs() < control::HANDOVER_ANGLE_RAD && x.abs() < control::HANDOVER_X_M {
+                if handover(x, x_dot, theta, theta_dot) {
                     control_mode = ControlMode::Balance
                 } else if pendulum_hanging_still_tracker.is_hanging_still() {
                     control_mode = ControlMode::Kick;
                 }
             }
-            ControlMode::Kick => {} // temp
+            ControlMode::Kick => {
+                if !pendulum_hanging_still_tracker.is_hanging_still() {
+                    control_mode = ControlMode::Swingup;
+                }
+            } // temp
+            ControlMode::Crashed => {
+                if !crashed {
+                    if handover(x, x_dot, theta, theta_dot) {
+                        control_mode = ControlMode::Balance;
+                    } else {
+                        control_mode = ControlMode::Swingup;
+                    }
+                }
+            }
             ControlMode::Off => {
                 if driver_enabled {
-                    if theta.abs() < control::HANDOVER_ANGLE_RAD && x.abs() < control::HANDOVER_X_M
-                    {
+                    if handover(x, x_dot, theta, theta_dot) {
                         control_mode = ControlMode::Balance;
                     } else {
                         control_mode = ControlMode::Swingup;
@@ -216,13 +241,15 @@ async fn main(spawner: Spawner) -> ! {
 
         let u = match control_mode {
             ControlMode::Balance => balance(x, x_dot, theta, theta_dot),
-            ControlMode::Swingup => swingup(x, x_dot, theta_with_zero_down, theta_dot),
-            ControlMode::Kick => 0.0, //temp
-            ControlMode::Off => 0.0,
+            ControlMode::Swingup => {
+                swingup(x, x_dot, theta_with_zero_down, theta_dot_with_zero_down)
+            }
+            ControlMode::Kick => 2.0, // temp
+            ControlMode::Off | ControlMode::Crashed => 0.0,
         };
-        
+
         let accel_steps_s2 = (u * hardware::STEPS_PER_METER) as i32;
-        if driver_enabled {
+        if driver_enabled && !crashed {
             set_target_acceleration(accel_steps_s2);
         } else {
             driver_forced_stop();
@@ -241,6 +268,12 @@ async fn main(spawner: Spawner) -> ! {
             dt_us,
         });
     }
+}
+
+fn handover(x: f32, x_dot: f32, theta: f32, theta_dot: f32) -> bool {
+    let good_angle = theta.abs() < control::HANDOVER_ANGLE_RAD;
+    let nonsaturating_catch = balance(x, x_dot, theta, theta_dot).abs() < control::MAX_ACCEL_M_S2;
+    return good_angle && nonsaturating_catch;
 }
 
 fn log_mode_change(
@@ -323,29 +356,29 @@ impl<'i> EnSense<'i> {
 }
 
 struct PendulumHangingStillTracker {
-    zero_threshold_rad: f32,
-    time_within_zero: f32,
-    required_time_within_zero: f32,
+    threshold: f32,
+    time_within_threshold: f32,
+    required_time_within_threshold: f32,
 }
 
 impl PendulumHangingStillTracker {
-    fn new(zero_threshold_deg: f32, time_required_s: f32) -> Self {
+    fn new(threshold_deg: f32, time_required_s: f32) -> Self {
         Self {
-            zero_threshold_rad: zero_threshold_deg.to_radians(),
-            required_time_within_zero: time_required_s,
-            time_within_zero: 0.0,
+            threshold: threshold_deg.to_radians(),
+            required_time_within_threshold: time_required_s,
+            time_within_threshold: 0.0,
         }
     }
     fn update(&mut self, theta: f32, dt: f32) -> bool {
-        if theta.abs() > self.zero_threshold_rad {
-            self.time_within_zero = 0.0;
+        if theta.abs() > self.threshold {
+            self.time_within_threshold = 0.0;
         } else {
-            self.time_within_zero += dt;
+            self.time_within_threshold += dt;
         }
         self.is_hanging_still()
     }
     fn is_hanging_still(&self) -> bool {
-        self.time_within_zero >= self.required_time_within_zero
+        self.time_within_threshold >= self.required_time_within_threshold
     }
 }
 
@@ -354,6 +387,7 @@ enum ControlMode {
     Balance,
     Swingup,
     Kick,
+    Crashed,
     Off,
 }
 

@@ -85,7 +85,6 @@ const PARAMS: &[Param] = &[
         "HANDOVER_ANGLE_DEG",
         Ty::F32,
     ),
-    param_def(&["control"], "handover_x_m", "HANDOVER_X_M", Ty::F32),
     param_def(&["control"], "max_accel_m_s2", "MAX_ACCEL_M_S2", Ty::F32),
     param_def(&["control", "lqr"], "gain", "GAIN", Ty::F32x4),
     param_def(&["control", "swingup"], "k_e", "K_E", Ty::F32),
@@ -122,12 +121,6 @@ const PARAMS: &[Param] = &[
         "i2c_frequency_khz",
         "I2C_FREQUENCY_KHZ",
         Ty::U32,
-    ),
-    param_def(
-        &["hardware"],
-        "tmc_uart_address",
-        "TMC_UART_ADDRESS",
-        Ty::U8,
     ),
     param_def(&["hardware"], "tmc_uart_baud", "TMC_UART_BAUD", Ty::U32),
     param_def(

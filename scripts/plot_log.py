@@ -4,6 +4,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+import cartpole_params
+
 
 def zero_phase_theta_dot(t, theta_raw, window_s=0.05, polyorder=2):
     """Zero-phase local polynomial derivative of the measured angle.
@@ -73,7 +75,8 @@ def read_events(path):
 
 def format_drop_summary(metadata):
     since_capture = metadata.get("dropped_since_capture")
-    since_boot = metadata.get("dropped_since_boot", metadata.get("dropped_records"))
+    since_boot = metadata.get("dropped_since_boot",
+                              metadata.get("dropped_records"))
     if since_capture is not None and since_boot is not None:
         sample_summary = (
             f"dropped records since capture={since_capture}, "
@@ -156,7 +159,7 @@ def plot_balance(df, t, metadata, events):
     t0_us = t_us[0]
     theta_dot_zero_phase = zero_phase_theta_dot(t, theta_raw)
 
-    fig, axes = plt.subplots(6, 1, sharex=True, figsize=(12, 13))
+    fig, axes = plt.subplots(7, 1, sharex=True, figsize=(12, 13))
 
     ax = axes[0]
     ax.plot(
@@ -228,6 +231,18 @@ def plot_balance(df, t, metadata, events):
         f"(CSV t_us/1e6 - {t0_us * 1e-6:.6f})"
     )
     ax.set_ylabel("dt [ms]")
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="upper right")
+
+    PARAMS = cartpole_params.load()
+    PHYS = cartpole_params.pendulum(PARAMS)
+    g = PHYS.g
+    m = PHYS.m_eff
+    l = PHYS.l_eff
+    ax = axes[6]
+    E = 0.5*m*l**2*theta_dot ** 2 + m*g*l*(1 + np.cos(theta))
+    ax.plot(t, E, label="energy from estimated state", color="C7")
+    ax.set_ylabel("E [J]")
     ax.grid(True, alpha=0.3)
     ax.legend(loc="upper right")
 

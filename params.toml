@@ -2,50 +2,47 @@
 l0_m = 0.105
 l1_m = 0.075
 g_m_s2 = 9.81
-mu = 0.95
+mu = 0.5
 
 [design.lqr]
-q_diag = [500.0, 50.0, 50.0, 1.0]
-r = 0.05
+q_diag = [100.0, 20.0, 50.0, 10.0]
+r = 0.1
 
 [calibration]
-up_angle_ticks = 1451
+up_angle_ticks = 1130
 
 [control]
 control_period_us = 500
-theta_dot_filter_tau_s = 0.015
+theta_dot_filter_tau_s = 0.02
 fall_angle_deg = 30.0
 handover_angle_deg = 20.0
-handover_x_m = 0.03
-# Authoritative acceleration limit; step units are derived in config.rs.
-max_accel_m_s2 = 10.0
+max_accel_m_s2 = 5.0
 
 [control.lqr]
-gain = [100.0000000000, 64.5806392740, 165.3308224315, 23.3123207373]
+gain = [31.6227766017, 28.6193457514, 105.8333009920, 17.6834611817]
 
 [control.swingup]
 k_e = 3.0
 k_x = 2.0
 k_x_dot = 1.0
-target_energy_scale = 1.05
+target_energy_scale = 1.2
 
 [control.cbf]
 alpha = 2.0
 w = 7.0
-x_limit_m = 0.05
+x_limit_m = 0.06
 
 [hardware]
-microsteps = 16
+microsteps = 32
 full_steps_per_revolution = 200
 rsense_ohm = 0.11
-irun_ma = 1200
+irun_ma = 1500
 pulley_teeth = 16
 belt_pitch_m = 0.002
 encoder_ticks_per_revolution = 4096
 i2c_frequency_khz = 400
-tmc_uart_address = 3
 tmc_uart_baud = 115_200
-rail_half_length_m = 0.07
+rail_half_length_m = 0.065
 
 [motion]
 step_gen_tick_hz = 10_000_000

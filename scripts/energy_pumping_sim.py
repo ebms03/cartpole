@@ -24,7 +24,6 @@ mu = PHYS.mu
 rail_halflength = HARDWARE["rail_half_length_m"]
 x_soft_limit = GAINS["x_limit"]
 umax = CONTROL["max_accel_m_s2"]
-x_handoff = CONTROL["handover_x_m"]
 theta_handoff = CONTROL["handover_angle_deg"]
 dt = SIM["dt_s"]
 t_end = SIM["t_end_s"]
@@ -132,9 +131,7 @@ def plot(H):
     ax[0].axhline(rail_halflength, ls="--", c="r")
     ax[0].axhline(-rail_halflength, ls="--", c="r")
     ax[0].axhline(x_soft_limit, ls="--", c="y")
-    ax[0].axhline(-x_soft_limit, ls="--", c="y")
-    ax[0].axhline(x_handoff, ls="--", c="g")
-    ax[0].axhline(-x_handoff, ls="--", c="g")
+    ax[0].axhline(-x_soft_limit, ls="--", c="y") 
     ax[0].set_ylabel("x [m]")
     w = np.where(np.abs(x) >= rail_halflength - 1e-12)[0]
     if len(w):
