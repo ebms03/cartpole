@@ -13,9 +13,7 @@ use cartpole::{
     config::{
         calibration,
         control::{self, cbf as cbf_config, lqr, swingup as swingup_config},
-        hardware,
-        logging::PARAMS as LOG_PARAMS,
-        motion, physical,
+        hardware, motion, physical,
     },
     encoder::{Encoder, wrap_angle_signed_radians},
     event_log,
@@ -108,7 +106,7 @@ async fn main(spawner: Spawner) -> ! {
                 .split();
             let executor = LOG_EXECUTOR.init(Executor::new());
             executor.run(|spawner| {
-                spawner.spawn(logging::log_writer_task(LOG_PARAMS, tx).unwrap());
+                spawner.spawn(logging::log_writer_task(tx).unwrap());
             });
         },
     );
@@ -416,7 +414,7 @@ fn configure_stepper<U: embedded_io::Read + embedded_io::Write>(tmc_driver: &mut
     tmc_driver.enable_spreadcycle().unwrap();
 
     let (run_current, vsense) =
-        tmc2209_uart::calculate_current_settings(hardware::IRUN_MA, hardware::RSENSE).unwrap();
+        tmc2209_uart::calculate_current_settings(hardware::IRUN_MA, hardware::RSENSE_OHM).unwrap();
     tmc_driver
         .set_current(run_current, run_current / 4, 6)
         .unwrap();

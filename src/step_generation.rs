@@ -13,9 +13,10 @@ use log::error;
 use static_cell::StaticCell;
 
 use crate::config::motion::{
-    BLOCK_US, DIR_SETUP_DELAY_US, HIGH_TICKS, MAX_ACCEL_STEPS_S2, MAX_STEPS_PER_BLOCK,
-    MAX_VELOCITY, MIN_VELOCITY, POSITION_DEADBAND_STEPS, STEP_GEN_TICK_HZ,
+    BLOCK_US, DIR_SETUP_DELAY_US, HIGH_TICKS, MAX_ACCEL_STEPS_S2, MAX_VELOCITY_STEPS_S,
+    MIN_VELOCITY_STEPS_S, POSITION_DEADBAND_STEPS, STEP_GEN_TICK_HZ,
 };
+const MAX_STEPS_PER_BLOCK: usize = crate::config::motion::MAX_ACCEL_STEPS_S2 as usize;
 
 #[derive(Clone, Copy, Debug)]
 pub enum MotionCommand {
@@ -214,7 +215,7 @@ impl Motion {
         let next = if self.velocity != 0 && next.signum() != self.velocity.signum() {
             0
         } else {
-            next.clamp(-(MAX_VELOCITY as i32), MAX_VELOCITY as i32)
+            next.clamp(-(MAX_VELOCITY_STEPS_S as i32), MAX_VELOCITY_STEPS_S as i32)
         };
 
         if next == 0 {
@@ -229,7 +230,7 @@ impl Motion {
     }
 
     fn update_velocity_toward(&mut self, target: i32, dt_us: u32) {
-        let target = target.clamp(-(MAX_VELOCITY as i32), MAX_VELOCITY as i32);
+        let target = target.clamp(-(MAX_VELOCITY_STEPS_S as i32), MAX_VELOCITY_STEPS_S as i32);
         let target =
             if self.velocity != 0 && target != 0 && target.signum() != self.velocity.signum() {
                 0
@@ -274,7 +275,7 @@ impl Motion {
             return 0;
         }
 
-        let max_velocity = MAX_VELOCITY as u64;
+        let max_velocity = MAX_VELOCITY_STEPS_S as u64;
         let stop_distance = max_velocity * max_velocity / (2 * self.max_accel as u64);
         let speed = if stop_distance == 0 || abs_error >= stop_distance {
             max_velocity
@@ -322,7 +323,7 @@ impl Motion {
 
         let speed = self.velocity.unsigned_abs();
 
-        let (rate, n) = if speed < MIN_VELOCITY {
+        let (rate, n) = if speed < MIN_VELOCITY_STEPS_S {
             let accumulated = self.step_accum as u64 + speed as u64 * self.last_dt_us as u64;
             if accumulated < 1_000_000 {
                 self.step_accum = accumulated as u32;
@@ -330,7 +331,7 @@ impl Motion {
                 return 0;
             }
             self.step_accum = (accumulated - 1_000_000) as u32;
-            (MIN_VELOCITY, 1)
+            (MIN_VELOCITY_STEPS_S, 1)
         } else {
             self.step_accum = 0;
             let max_n = (buf.len() - 1).min(MAX_STEPS_PER_BLOCK);

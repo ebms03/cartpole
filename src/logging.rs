@@ -10,12 +10,10 @@ use esp_hal::usb::usb_serial_jtag::UsbSerialJtagTx;
 
 use crate::event_log;
 
-const SAMPLE_QUEUE_DEPTH: usize = 128;
-const WRITER_STATUS_INTERVAL: u32 = 1_000;
-const HEADER_INTERVAL: u32 = 1_000;
-const LINE_BUFFER_SIZE: usize = 192;
-const BATCH_BUFFER_SIZE: usize = 2_048;
-
+use crate::config::logging::{
+    BATCH_BUFFER_SIZE, HEADER_INTERVAL, LINE_BUFFER_SIZE, SAMPLE_QUEUE_DEPTH,
+    WRITER_STATUS_INTERVAL,
+};
 type LogUsbTx = UsbSerialJtagTx<'static, Async>;
 
 pub const LOG_VERSION: u32 = 3;
@@ -135,13 +133,9 @@ async fn write_bytes(tx: &mut LogUsbTx, bytes: &[u8]) {
     let _ = AsyncWrite::write_all(tx, bytes).await;
 }
 
-async fn write_header(tx: &mut LogUsbTx, params: &str) {
+async fn write_header(tx: &mut LogUsbTx) {
     let mut line = LineBuffer::new();
     let _ = write!(line, "# cartpole log v{LOG_VERSION}");
-    write_bytes(tx, line.finish()).await;
-
-    let mut line = LineBuffer::new();
-    let _ = write!(line, "# params: {params}");
     write_bytes(tx, line.finish()).await;
 
     let mut line = LineBuffer::new();
@@ -150,14 +144,14 @@ async fn write_header(tx: &mut LogUsbTx, params: &str) {
 }
 
 #[embassy_executor::task]
-pub async fn log_writer_task(params: &'static str, mut tx: LogUsbTx) {
+pub async fn log_writer_task(mut tx: LogUsbTx) {
     let sample_receiver = SAMPLE_CHANNEL.receiver();
     let event_receiver = event_log::receiver();
-    let mut records_since_status = 0u32;
-    let mut records_since_header = 0u32;
+    let mut records_since_status = 0;
+    let mut records_since_header = 0;
     let mut batch = BatchBuffer::new();
 
-    write_header(&mut tx, params).await;
+    write_header(&mut tx).await;
 
     loop {
         let mut sample = match select(event_receiver.receive(), sample_receiver.receive()).await {
@@ -203,7 +197,7 @@ pub async fn log_writer_task(params: &'static str, mut tx: LogUsbTx) {
                 if records_since_header >= HEADER_INTERVAL {
                     records_since_header = 0;
                     batch.flush(&mut tx).await;
-                    write_header(&mut tx, params).await;
+                    write_header(&mut tx).await;
                 }
             }
 

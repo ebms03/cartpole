@@ -2,7 +2,7 @@ use micromath::F32Ext;
 
 use crate::config::{
     control::THETA_DOT_FILTER_TAU_S,
-    physical::{INV_L_EFF_M, PENDULUM_WN},
+    physical::{G_M_S2, L_EFF_M},
 };
 use crate::encoder::wrap_angle_signed_radians;
 
@@ -22,7 +22,7 @@ impl ThetaFilter {
         let beta = (1.0 - e) * (1.0 - e);
 
         let (sin_t, cos_t) = self.theta.sin_cos();
-        let theta_ddot = PENDULUM_WN * PENDULUM_WN * sin_t - INV_L_EFF_M * u * cos_t;
+        let theta_ddot = (G_M_S2 * sin_t - u * cos_t) * L_EFF_M.recip();
 
         let theta_pred = self.theta + self.theta_dot * dt + 0.5 * theta_ddot * dt * dt;
         let theta_dot_pred = self.theta_dot + theta_ddot * dt;

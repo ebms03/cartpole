@@ -6,8 +6,7 @@ use embassy_sync::channel::{Channel, Receiver};
 use embassy_time::Instant;
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
-const EVENT_QUEUE_DEPTH: usize = 16;
-const EVENT_LINE_SIZE: usize = 192;
+use crate::config::logging::event_log::{EVENT_LINE_SIZE, EVENT_QUEUE_DEPTH};
 const EVENT_CONTENT_MAX: usize = EVENT_LINE_SIZE - 4;
 
 pub(crate) struct EventLine {

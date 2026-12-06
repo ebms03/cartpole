@@ -4,6 +4,10 @@ mod generated {
 
 pub mod physical {
     pub use super::generated::physical::*;
+
+    pub const INTERTIA: f32 = LENGTH * LENGTH / 12.0 + OFFSET * OFFSET;
+    pub const L_EFF_M: f32 = INTERTIA / OFFSET;
+    pub const M_EFF: f32 = INTERTIA / (L_EFF_M * L_EFF_M);
 }
 
 pub mod calibration {
@@ -35,7 +39,7 @@ pub mod hardware {
         _ => panic!("unsupported microstep resolution in params.toml"),
     };
 
-    pub const STEPS_PER_REVOLUTION: usize = FULL_STEPS_PER_REVOLUTION * MICROSTEPS;
+    pub const STEPS_PER_REVOLUTION: u32 = FULL_STEPS_PER_REVOLUTION * MICROSTEPS;
     pub const REVOLUTIONS_PER_STEP: f32 = 1.0 / STEPS_PER_REVOLUTION as f32;
     pub const METERS_PER_REVOLUTION: f32 = PULLEY_TEETH as f32 * BELT_PITCH_M;
     pub const METERS_PER_STEP: f32 = METERS_PER_REVOLUTION * REVOLUTIONS_PER_STEP;
