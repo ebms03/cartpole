@@ -165,14 +165,14 @@ def plot_balance(df, t, metadata, events):
     ax.plot(
         t,
         np.rad2deg(theta_raw),
-        label="theta raw [deg] (CSV rad x 180/pi)",
+        label="theta raw [deg] (rad x 180/pi from log)",
         color="C0",
         alpha=0.3,
     )
     ax.plot(
         t,
         np.rad2deg(theta),
-        label="theta [deg] (CSV rad x 180/pi)",
+        label="theta [deg] (rad x 180/pi from log)",
         color="C0",
     )
     ax.axhline(0, color="C0", linewidth=0.8, linestyle="--", alpha=0.6)
@@ -191,7 +191,7 @@ def plot_balance(df, t, metadata, events):
     ax.plot(
         t,
         theta_dot,
-        label="theta_dot [rad/s] (CSV estimate)",
+        label="theta_dot [rad/s] (from log)",
         color="C1",
     )
     ax.axhline(0, color="C1", linewidth=0.8, linestyle="--", alpha=0.6)
@@ -200,7 +200,7 @@ def plot_balance(df, t, metadata, events):
     ax.legend(loc="upper right")
 
     ax = axes[2]
-    ax.plot(t, x_cm, label="x [cm] (CSV m x 100)", color="C2")
+    ax.plot(t, x_cm, label="x [cm] (m x 100, from log)", color="C2")
     ax.axhline(0, color="C2", linewidth=0.8, linestyle="--", alpha=0.6)
     ax.set_ylabel("x [cm]")
     ax.grid(True, alpha=0.3)
@@ -210,7 +210,7 @@ def plot_balance(df, t, metadata, events):
     ax.plot(
         t,
         x_dot_cm_s,
-        label="x_dot [cm/s] (CSV m/s x 100)",
+        label="x_dot [cm/s] (m/s x 100, from log)",
         color="C3",
     )
 
@@ -228,7 +228,7 @@ def plot_balance(df, t, metadata, events):
     ax.plot(t, dt_ms, label="control dt [ms] (dt_us)", color="C6")
     ax.set_xlabel(
         f"time since first captured sample [s] "
-        f"(CSV t_us/1e6 - {t0_us * 1e-6:.6f})"
+        f"(t_us/1e6 - {t0_us * 1e-6:.6f}, from log)"
     )
     ax.set_ylabel("dt [ms]")
     ax.grid(True, alpha=0.3)
@@ -289,7 +289,7 @@ def plot_balance(df, t, metadata, events):
 
     drop_summary = format_drop_summary(metadata)
     summary = [
-        f"t0={t0_us * 1e-6:.6f} s (CSV t_us/1e6) | "
+        f"t0={t0_us * 1e-6:.6f} s (t_us/1e6, from log) | "
         f"samples={len(t)} duration={t[-1] - t[0]:.2f} s | "
         f"theta peak={np.rad2deg(np.max(np.abs(theta))):.2f} deg, "
         f"rms={np.rad2deg(np.sqrt(np.mean(theta**2))):.2f} deg | "
