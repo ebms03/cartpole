@@ -30,12 +30,10 @@ def pendulum(params: dict | None = None) -> Pendulum:
     if params is None:
         params = load()
     physical = params["physical"]
-    l0 = physical["l0_m"]
-    l1 = physical["l1_m"]
     g = physical["g_m_s2"]
     mu = physical["mu"]
-    length = l0 + l1
-    offset = (l0 - l1) / 2
+    length = physical["length"]
+    offset = physical["offset"]
     inertia = length**2 / 12 + offset**2
     l_eff = inertia / offset
     m_eff = inertia / l_eff**2

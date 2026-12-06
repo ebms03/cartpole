@@ -13,10 +13,9 @@ use log::error;
 use static_cell::StaticCell;
 
 use crate::config::motion::{
-    BLOCK_US, DIR_SETUP_DELAY_US, HIGH_TICKS, MAX_ACCEL_STEPS_S2, MAX_VELOCITY_STEPS_S,
-    MIN_VELOCITY_STEPS_S, POSITION_DEADBAND_STEPS, STEP_GEN_TICK_HZ,
+    BLOCK_US, DIR_SETUP_DELAY_US, HIGH_TICKS, MAX_ACCEL_STEPS_S2, MAX_STEPS_PER_BLOCK,
+    MAX_VELOCITY_STEPS_S, MIN_VELOCITY_STEPS_S, POSITION_DEADBAND_STEPS, STEP_GEN_TICK_HZ,
 };
-const MAX_STEPS_PER_BLOCK: usize = crate::config::motion::MAX_ACCEL_STEPS_S2 as usize;
 
 #[derive(Clone, Copy, Debug)]
 pub enum MotionCommand {

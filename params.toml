@@ -5,27 +5,28 @@ g_m_s2 = 9.81
 mu = 0.5
 
 [design.lqr]
-q_diag = [100.0, 20.0, 50.0, 10.0]
-r = 0.1
+q_diag = [200.0, 50.0, 50.0, 10.0]
+r = 0.05
 
 [calibration]
-up_angle_ticks = 1130 # type: u16
+up_angle_ticks = 3351 # type: u16
 
 [control]
 control_period_us = 500       # type: u64
 theta_dot_filter_tau_s = 0.02
 fall_angle_deg = 30.0
-handover_angle_deg = 20.0
-max_accel_m_s2 = 5.0
+handover_angle_deg = 15.0
+balance_within_x_m = 0.05
+max_accel_m_s2 = 10.0
 
 [control.lqr]
-gain = [31.6227766017, 28.6193457514, 105.8333009920, 17.6834611817]
+gain = [63.2455532034, 56.1820125220, 177.0507364463, 28.3412614180]
 
 [control.swingup]
 k_e = 3.0
 k_x = 2.0
 k_x_dot = 1.0
-target_energy_scale = 1.2
+target_energy_scale = 1.18
 
 [control.cbf]
 alpha = 2.0
@@ -33,7 +34,7 @@ w = 7.0
 x_limit_m = 0.06
 
 [hardware]
-microsteps = 32
+microsteps = 64
 full_steps_per_revolution = 200
 rsense_ohm = 0.11
 irun_ma = 1500                      # type: u16
@@ -48,7 +49,7 @@ rail_half_length_m = 0.065
 step_gen_tick_hz = 10_000_000
 high_ticks = 10
 block_us = 500
-max_steps_per_block = 512
+max_steps_per_block = 512      # type: usize
 min_velocity_steps_s = 400
 max_velocity_steps_s = 375_000
 position_deadband_steps = 1

@@ -227,7 +227,11 @@ async fn main(spawner: Spawner) -> ! {
                     if handover(x, x_dot, theta, theta_dot) {
                         control_mode = ControlMode::Balance;
                     } else {
-                        control_mode = ControlMode::Swingup;
+                        if pendulum_hanging_still_tracker.is_hanging_still() {
+                            control_mode = ControlMode::Kick;
+                        } else {
+                            control_mode = ControlMode::Swingup;
+                        }
                     }
                 }
             }
@@ -270,8 +274,9 @@ async fn main(spawner: Spawner) -> ! {
 
 fn handover(x: f32, x_dot: f32, theta: f32, theta_dot: f32) -> bool {
     let good_angle = theta.abs() < control::HANDOVER_ANGLE_RAD;
+    let good_position = x.abs() < control::BALANCE_WITHIN_X_M;
     let nonsaturating_catch = balance(x, x_dot, theta, theta_dot).abs() < control::MAX_ACCEL_M_S2;
-    return good_angle && nonsaturating_catch;
+    return good_angle && good_position && nonsaturating_catch;
 }
 
 fn log_mode_change(
@@ -293,8 +298,9 @@ fn log_mode_change(
 }
 
 fn balance(x: f32, x_dot: f32, theta: f32, theta_dot: f32) -> f32 {
-    apply_gain([x, x_dot, theta, theta_dot], lqr::GAIN)
-        .clamp(-control::MAX_ACCEL_M_S2, control::MAX_ACCEL_M_S2)
+    let max_w = (control::MAX_ACCEL_M_S2 / cbf_config::X_LIMIT_M).sqrt();
+    let u_cmd = apply_gain([x, x_dot, theta, theta_dot], lqr::GAIN);
+    cbf(u_cmd, x, x_dot, cbf_config::ALPHA, max_w)
 }
 
 fn swingup(x: f32, x_dot: f32, theta: f32, theta_dot: f32) -> f32 {
@@ -305,19 +311,19 @@ fn swingup(x: f32, x_dot: f32, theta: f32, theta_dot: f32) -> f32 {
         + M_EFF * G_M_S2 * L_EFF_M * (1.0 - cos_theta);
     let e_target = 2.0 * M_EFF * G_M_S2 * L_EFF_M * TARGET_ENERGY_SCALE;
     let u_cmd = -K_E * (e_target - e) * theta_dot * cos_theta - K_X * x - K_X_DOT * x_dot;
-    cbf(u_cmd, x, x_dot)
+    cbf(u_cmd, x, x_dot, cbf_config::ALPHA, cbf_config::W)
 }
 
-fn cbf(u_cmd: f32, x: f32, x_dot: f32) -> f32 {
-    use cbf_config::{ALPHA, W, X_LIMIT_M};
+fn cbf(u_cmd: f32, x: f32, x_dot: f32, alpha: f32, w: f32) -> f32 {
+    use cbf_config::X_LIMIT_M;
     use control::MAX_ACCEL_M_S2;
-    let a = -2.0 * x_dot / (W * W);
-    let h = X_LIMIT_M * X_LIMIT_M - x * x - x_dot * x_dot / (W * W);
+    let a = -2.0 * x_dot / (w * w);
+    let h = X_LIMIT_M * X_LIMIT_M - x * x - x_dot * x_dot / (w * w);
     if x_dot.abs() < 1e-4 {
         return u_cmd.clamp(-MAX_ACCEL_M_S2, MAX_ACCEL_M_S2);
     }
 
-    let b = 2.0 * x * x_dot - ALPHA * h;
+    let b = 2.0 * x * x_dot - alpha * h;
     let u_cbf = b / a;
 
     let mut low = -MAX_ACCEL_M_S2;
