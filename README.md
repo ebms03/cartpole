@@ -1,12 +1,14 @@
 ## Cartpole
 
-Uses enrgy shaping with a centering term to swing up from a dead hang and switches to 4 state LQR for balancing once it's upright.
+Uses energy shaping with a centering term to swing up from a dead hang and switches to 4 state LQR for balancing once it's upright.
 
-(will put video here later)
+https://github.com/user-attachments/assets/55624acb-7370-46c0-8f9e-ee86604b804c
 
-The LQR seeks the center pretty aggressively, so it has a better chance to respond to disturbances.
+The LQR seeks the center pretty aggressively, where it has a better chance to respond to disturbances.
 
-Both swing-up and balancing uses the control boundary function $h(x, \dot{x}) = x_{\text{lim}}^2 - x^2 - \left(\frac{\dot{x}}{\omega}\right)^2$. For the swing-up poriton, ${\omega}$ is tuned to not dissipate too much energy by sudden braking while still protecting the cart from creashing into the edges.
+Both swing-up and balancing uses the control boundary function $h(x, \dot{x}) = x_{\text{lim}}^2 - x^2 - \left(\frac{\dot{x}}{\omega}\right)^2$. 
+
+For the swing-up poriton, ${\omega}$ is tuned to not dissipate too much energy by sudden braking while still protecting the cart from crashing into the edges.
 
 During balancing, ${\omega}$ is chosen to give the LQR as much freedom as possible before braking hard near the limits. This lets it balance the pole freely around the center, and lets the pendulum fall whenever disturbances are too large in stead of letting the cart hit the edge. When the pendulum falls, the controller goes back to energy shaping, letting the LQR catch the pendulum once it comes back up.
 
