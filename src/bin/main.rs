@@ -12,13 +12,13 @@ use core::f32::consts::PI;
 use cartpole::{
     config::{
         calibration,
-        control::{self, cbf as cbf_config, lqr, swingup as swingup_config},
-        hardware, motion, physical,
+        control::{self as control_config},
+        hardware, motion,
     },
+    control,
     encoder::{Encoder, wrap_angle_signed_radians},
-    event_log,
     filter::ThetaFilter,
-    logging::{self, Sample},
+    logging::{self},
     step_generation::{
         driver_forced_stop, motion_state, set_target_acceleration, step_generation_rmt, step_task,
     },
@@ -39,7 +39,6 @@ use esp_hal::{
 };
 use esp_rtos::embassy::Executor;
 use log::info;
-use micromath::F32Ext;
 use static_cell::{ConstStaticCell, StaticCell};
 use tmc2209_uart::Tmc2209;
 
@@ -93,7 +92,7 @@ async fn main(spawner: Spawner) -> ! {
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
-    event_log::init_logger();
+    logging::init_logger();
     info!("Embassy initialized!");
 
     esp_rtos::start_second_core(
@@ -149,7 +148,7 @@ async fn main(spawner: Spawner) -> ! {
 
     let en_sense = EnSense::new(en_sense_pin);
 
-    let period = Duration::from_micros(control::CONTROL_PERIOD_US);
+    let period = Duration::from_micros(control_config::CONTROL_PERIOD_US);
     let mut next = Instant::now() + period;
     let mut last_sample_time = Instant::now();
 
@@ -157,7 +156,7 @@ async fn main(spawner: Spawner) -> ! {
 
     let mut pendulum_hanging_still_tracker = PendulumHangingStillTracker::new(2.0, 1.0);
     let mut u_old = 0.0;
-    let mut control_mode = ControlMode::Balance;
+    let mut control_mode = control::ControlMode::Balance;
     let mut crashed = false;
 
     loop {
@@ -188,49 +187,49 @@ async fn main(spawner: Spawner) -> ! {
         let driver_enabled = en_sense.enabled();
         let previous_mode = control_mode;
         if !driver_enabled {
-            control_mode = ControlMode::Off;
+            control_mode = control::ControlMode::Off;
             crashed = false;
         }
         if x.abs() >= hardware::RAIL_HALF_LENGTH_M {
-            control_mode = ControlMode::Crashed;
+            control_mode = control::ControlMode::Crashed;
             crashed = true;
         }
         match control_mode {
-            ControlMode::Balance => {
-                if theta.abs() > control::FALL_ANGLE_RAD {
-                    control_mode = ControlMode::Swingup;
+            control::ControlMode::Balance => {
+                if theta.abs() > control_config::FALL_ANGLE_RAD {
+                    control_mode = control::ControlMode::Swingup;
                 }
             }
-            ControlMode::Swingup => {
-                if handover(x, x_dot, theta, theta_dot) {
-                    control_mode = ControlMode::Balance
+            control::ControlMode::Swingup => {
+                if control::handover(x, x_dot, theta, theta_dot) {
+                    control_mode = control::ControlMode::Balance
                 } else if pendulum_hanging_still_tracker.is_hanging_still() {
-                    control_mode = ControlMode::Kick;
+                    control_mode = control::ControlMode::Kick;
                 }
             }
-            ControlMode::Kick => {
+            control::ControlMode::Kick => {
                 if !pendulum_hanging_still_tracker.is_hanging_still() {
-                    control_mode = ControlMode::Swingup;
+                    control_mode = control::ControlMode::Swingup;
                 }
             } // temp
-            ControlMode::Crashed => {
+            control::ControlMode::Crashed => {
                 if !crashed {
-                    if handover(x, x_dot, theta, theta_dot) {
-                        control_mode = ControlMode::Balance;
+                    if control::handover(x, x_dot, theta, theta_dot) {
+                        control_mode = control::ControlMode::Balance;
                     } else {
-                        control_mode = ControlMode::Swingup;
+                        control_mode = control::ControlMode::Swingup;
                     }
                 }
             }
-            ControlMode::Off => {
+            control::ControlMode::Off => {
                 if driver_enabled {
-                    if handover(x, x_dot, theta, theta_dot) {
-                        control_mode = ControlMode::Balance;
+                    if control::handover(x, x_dot, theta, theta_dot) {
+                        control_mode = control::ControlMode::Balance;
                     } else {
                         if pendulum_hanging_still_tracker.is_hanging_still() {
-                            control_mode = ControlMode::Kick;
+                            control_mode = control::ControlMode::Kick;
                         } else {
-                            control_mode = ControlMode::Swingup;
+                            control_mode = control::ControlMode::Swingup;
                         }
                     }
                 }
@@ -238,16 +237,23 @@ async fn main(spawner: Spawner) -> ! {
         }
 
         if control_mode != previous_mode {
-            log_mode_change(previous_mode, control_mode, theta, x, driver_enabled);
+            logging::try_log_mode_change(logging::ModeChange {
+                t_us,
+                previous: previous_mode,
+                current: control_mode,
+                theta,
+                x,
+                driver_enabled,
+            });
         }
 
         let u = match control_mode {
-            ControlMode::Balance => balance(x, x_dot, theta, theta_dot),
-            ControlMode::Swingup => {
-                swingup(x, x_dot, theta_with_zero_down, theta_dot_with_zero_down)
+            control::ControlMode::Balance => control::balance(x, x_dot, theta, theta_dot),
+            control::ControlMode::Swingup => {
+                control::swingup(x, x_dot, theta_with_zero_down, theta_dot_with_zero_down)
             }
-            ControlMode::Kick => 2.0, // temp
-            ControlMode::Off | ControlMode::Crashed => 0.0,
+            control::ControlMode::Kick => 2.0, // temp
+            control::ControlMode::Off | control::ControlMode::Crashed => 0.0,
         };
 
         let accel_steps_s2 = (u * hardware::STEPS_PER_METER) as i32;
@@ -258,7 +264,7 @@ async fn main(spawner: Spawner) -> ! {
         }
         u_old = u;
 
-        logging::try_log_sample(Sample {
+        logging::try_log_sample(logging::Sample {
             t_us,
             x_m: x,
             x_dot_m_s: x_dot,
@@ -270,79 +276,6 @@ async fn main(spawner: Spawner) -> ! {
             dt_us,
         });
     }
-}
-
-fn handover(x: f32, x_dot: f32, theta: f32, theta_dot: f32) -> bool {
-    let good_angle = theta.abs() < control::HANDOVER_ANGLE_RAD;
-    let good_position = x.abs() < control::BALANCE_WITHIN_X_M;
-    let nonsaturating_catch = balance(x, x_dot, theta, theta_dot).abs() < control::MAX_ACCEL_M_S2;
-    return good_angle && good_position && nonsaturating_catch;
-}
-
-fn log_mode_change(
-    previous: ControlMode,
-    current: ControlMode,
-    theta: f32,
-    x: f32,
-    driver_enabled: bool,
-) {
-    info!(
-        target: "cartpole::control",
-        "mode {:?} -> {:?} (theta={:.3} rad, x={:.4} m, driver_enabled={})",
-        previous,
-        current,
-        theta,
-        x,
-        driver_enabled
-    );
-}
-
-fn balance(x: f32, x_dot: f32, theta: f32, theta_dot: f32) -> f32 {
-    let max_w = (control::MAX_ACCEL_M_S2 / cbf_config::X_LIMIT_M).sqrt();
-    let u_cmd = apply_gain([x, x_dot, theta, theta_dot], lqr::GAIN);
-    cbf(u_cmd, x, x_dot, cbf_config::ALPHA, max_w)
-}
-
-fn swingup(x: f32, x_dot: f32, theta: f32, theta_dot: f32) -> f32 {
-    use physical::{G_M_S2, L_EFF_M, M_EFF};
-    use swingup_config::{K_E, K_X, K_X_DOT, TARGET_ENERGY_SCALE};
-    let cos_theta = theta.cos();
-    let e = 0.5 * M_EFF * L_EFF_M * L_EFF_M * theta_dot * theta_dot
-        + M_EFF * G_M_S2 * L_EFF_M * (1.0 - cos_theta);
-    let e_target = 2.0 * M_EFF * G_M_S2 * L_EFF_M * TARGET_ENERGY_SCALE;
-    let u_cmd = -K_E * (e_target - e) * theta_dot * cos_theta - K_X * x - K_X_DOT * x_dot;
-    cbf(u_cmd, x, x_dot, cbf_config::ALPHA, cbf_config::W)
-}
-
-fn cbf(u_cmd: f32, x: f32, x_dot: f32, alpha: f32, w: f32) -> f32 {
-    use cbf_config::X_LIMIT_M;
-    use control::MAX_ACCEL_M_S2;
-    let a = -2.0 * x_dot / (w * w);
-    let h = X_LIMIT_M * X_LIMIT_M - x * x - x_dot * x_dot / (w * w);
-    if x_dot.abs() < 1e-4 {
-        return u_cmd.clamp(-MAX_ACCEL_M_S2, MAX_ACCEL_M_S2);
-    }
-
-    let b = 2.0 * x * x_dot - alpha * h;
-    let u_cbf = b / a;
-
-    let mut low = -MAX_ACCEL_M_S2;
-    let mut high = MAX_ACCEL_M_S2;
-    if a > 0.0 {
-        low = low.max(u_cbf);
-    } else {
-        high = high.min(u_cbf);
-    }
-
-    if low > high {
-        return if x_dot > 0.0 {
-            -MAX_ACCEL_M_S2
-        } else {
-            MAX_ACCEL_M_S2
-        };
-    }
-
-    u_cmd.clamp(low, high)
 }
 
 struct EnSense<'i> {
@@ -385,16 +318,6 @@ impl PendulumHangingStillTracker {
         self.time_within_threshold >= self.required_time_within_threshold
     }
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ControlMode {
-    Balance,
-    Swingup,
-    Kick,
-    Crashed,
-    Off,
-}
-
 pub fn step_channel<'ch>(
     rmt_channel: ChannelCreator<'ch, Async, 0>,
     memsize: u8,
@@ -410,10 +333,6 @@ pub fn step_channel<'ch>(
         )
         .unwrap()
         .with_pin(pin)
-}
-
-fn apply_gain<const N: usize>(state: [f32; N], gain: [f32; N]) -> f32 {
-    (0..N).map(|i| state[i] * gain[i]).sum()
 }
 
 fn configure_stepper<U: embedded_io::Read + embedded_io::Write>(tmc_driver: &mut Tmc2209<U>) {

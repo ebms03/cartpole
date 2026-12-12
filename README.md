@@ -1,4 +1,4 @@
-## Cartpole
+# Cartpole
 
 Uses enrgy shaping with a centering term to swing up from a dead hang and switches to 4 state LQR for balancing once it's upright.
 
@@ -17,3 +17,9 @@ State estimation uses a model assisted Alpha-Beta filter. The Alpha-Beta poles a
 $\dot{\theta}$ during swing-up, compared to zero-phase filter on $\theta$:
 
 ![theta_dot during swingup](./images/theta_dot.png)
+
+### Logging
+
+Control logic runs on `Core 0` while logging is handled on `Core 1`.
+
+Generic `log::` calls are formatted on `Core 0` into a `LineBuffer` and then sent to `Core 1`. State samples and control mode changes are more frequent and happen inside the control loop, so raw structs are sent to `Core 1` and they are formatted into a `LineBuffer` there. The `LineBuffers` are stashed into a `BatchBuffer` to reduce USB overhead further.

@@ -151,7 +151,7 @@ The `logs/` directory is ignored by Git.
   increments the sample drop counter.
 - Event queue: 16 entries. A full queue drops the new event and increments the
   event drop counter.
-- Writer line buffer: 192 bytes; batch buffer: 2048 bytes.
+- Writer line size: 192 bytes; batch buffer: 2048 bytes.
 - USB write errors are ignored; the writer does not retry a failed write.
 - The writer prioritizes draining events before samples, so a burst of logging
   can delay datasamples and eventually overflow the sample queue.
@@ -160,8 +160,8 @@ The `logs/` directory is ignored by Git.
 
 Relevant sources:
 
-- `src/logging.rs` — datasample schema, formatter, queues, and writer.
-- `src/event_log.rs` — event logger, level filter, event formatting, and drops.
+- `src/logging.rs` — datasample schema, formatter, both queues, line formatting, and writer.
+- `src/event_log.rs` — `log` facade, level filter, and event formatting.
 - `src/bin/main.rs` — sample construction, control-mode events, and logger init.
 - `scripts/log_serial.py` — serial capture and drop baselines.
 - `scripts/plot_log.py` — plotting and event markers.

@@ -63,12 +63,11 @@ x0_m = 0.0
 theta0_rad = 0.05
 
 [logging]
-sample_queue_depth = 128      # type: usize
+sample_queue_depth = 128      # type: usize 
 writer_status_interval = 1000
 header_interval = 1000
-line_buffer_size = 192        # type: usize
+line_size = 192               # type: usize
 batch_buffer_size = 2048      # type: usize
 
 [logging.event_log]
 event_queue_depth = 16 # type: usize
-event_line_size = 192  # type: usize
