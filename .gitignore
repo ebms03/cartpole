@@ -5,6 +5,7 @@ target-ra/
 logs/
 __pycache__/
 *.pyc
+.venv
 
 # Editor configuration
 .vscode/
